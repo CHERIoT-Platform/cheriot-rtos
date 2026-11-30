@@ -25,13 +25,13 @@ end
 
 local function end_label(clear)
   -- At the end of a lable, if we haven't been told that we've assumed a
-  -- different IRQ disposition than required on the way in, then inherit
+  -- different interrupt disposition than required on the way in, then inherit
   -- assumptions from requirements
   local lastlabel = lastlabels[#lastlabels]
   if label_irq_assume[lastlabel] == nil then
     label_irq_assume[lastlabel] =
      assert(label_irq_require[lastlabel],
-      "Missing IRQ requirement for prior label, cannot inherit assumption")
+      "Missing interrupt requires for prior label, cannot inherit assumption")
   end
 
   if clear then lastlabels = {} end
@@ -88,7 +88,7 @@ for line in infile:lines("*l") do
   lineix = lineix + 1
 end
 
-local IRQ_dispositions =
+local interrupt_dispositions =
   { ["any"] = true
   , ["deferred"] = true
   , ["enabled"] = true
@@ -130,11 +130,11 @@ for line in infile:lines("*l") do
     found_edge_from(lastlabels[#lastlabels-1], lastlabels[#lastlabels])
     found_edge_to(lastlabels[#lastlabels-1], lastlabels[#lastlabels])
 
-    -- Documentation labels are presumed to inherit the IRQ disposition from
-    -- "above" as well.
+    -- Documentation labels are presumed to inherit the interrupt disposition
+    -- from "above" as well.
     label_irq_require[lastlabels[#lastlabels]] =
       assert(label_irq_assume[lastlabels[#lastlabels-1]],
-             "Missing IRQ disposition for prior label")
+             "Missing interrupt disposition for prior label")
 
     goto nextline
   end
@@ -198,10 +198,10 @@ for line in infile:lines("*l") do
     assert(#lastlabels > 1)
     found_edge_from(lastlabels[#lastlabels-1], lastlabels[#lastlabels])
 
-    -- "FROM: above" implies IRQ requirements, too
+    -- "FROM: above" implies interrupt requirements, too
     label_irq_require[lastlabels[#lastlabels]] =
       assert(label_irq_assume[lastlabels[#lastlabels-1]],
-             "Missing IRQ disposition for prior label")
+             "Missing interrupt disposition for prior label")
 
     goto nextline
   end
@@ -215,10 +215,10 @@ for line in infile:lines("*l") do
                     lastlabels[#lastlabels],
                     "style=dashed")
 
-    -- "IFROM: above" implies IRQ requirements, too
+    -- "IFROM: above" implies interrupt requirements, too
     label_irq_require[lastlabels[#lastlabels]] =
       assert(label_irq_assume[lastlabels[#lastlabels-1]],
-             "Missing IRQ disposition for prior label")
+             "Missing interrupt disposition for prior label")
 
     goto nextline
   end
@@ -268,20 +268,20 @@ for line in infile:lines("*l") do
     goto nextline
   end
 
-  -- "IRQ ASSUME: {deferred,enabled}"
-  label = line:match("^IRQ ASSUME:%s+(%S+)%s*")
+  -- "INTERRUPT ASSUME: {deferred,enabled}"
+  label = line:match("^INTERRUPT ASSUME:%s+(%S+)%s*")
   if label then
-    debug("", "IRQ ASSUME", lastlabels[#lastlabels], label)
-    assert (IRQ_dispositions[label])
+    debug("", "INTERRUPT ASSUME", lastlabels[#lastlabels], label)
+    assert (interrupt_dispositions[label])
     label_irq_assume[lastlabels[#lastlabels]] = label
     goto nextline
   end
 
-  -- "IRQ REQURE: {deferred,enabled}"
-  label = line:match("^IRQ REQUIRE:%s+(%S+)%s*")
+  -- "INTERRUPT REQURE: {deferred,enabled}"
+  label = line:match("^INTERRUPT REQUIRE:%s+(%S+)%s*")
   if label then
-    debug("", "IRQ", lastlabels[#lastlabels], label)
-    assert (IRQ_dispositions[label])
+    debug("", "INTERRUPT", lastlabels[#lastlabels], label)
+    assert (interrupt_dispositions[label])
     label_irq_require[lastlabels[#lastlabels]] = label
     goto nextline
   end
@@ -309,7 +309,7 @@ for focus, _ in pairs(labels) do
       string.format("%s in from %s but no out edge", focus, from))
     assert(   label_irq_require[focus] == "any"
            or label_irq_assume[from] == label_irq_require[focus],
-           string.format("IRQ-invalid arc from %s (%s) to %s (%s)",
+           string.format("Interrupt-invalid arc from %s (%s) to %s (%s)",
              from, label_irq_assume[from], focus, label_irq_require[focus]))
 
     table.insert(label_inls[focus], from)
@@ -320,7 +320,7 @@ for focus, _ in pairs(labels) do
       string.format("%s out to %s but no in edge", focus, to))
     assert(   label_irq_require[to] == "any"
            or label_irq_assume[focus] == label_irq_require[to],
-           string.format("IRQ-invalid arc from %s (%s) to %s (%s)",
+           string.format("Interrupt-invalid arc from %s (%s) to %s (%s)",
              focus, label_irq_assume[focus], to, label_irq_require[to]))
 
     table.insert(label_outls[focus], to)
