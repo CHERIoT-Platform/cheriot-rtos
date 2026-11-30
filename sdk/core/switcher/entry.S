@@ -105,12 +105,15 @@
  *
  *  - "ITO:", the other direction of "IFROM:"
  *
- *  - "IRQ ASSUME:", "any", "deferred" or "enabled".  This declares the state of
- *    the machine, either from explicit instructions or implicit aspects of the
- *    architecture.
+ *  - "INTERRUPT REQUIRE:", "any", "deferred" or "enabled".  If not "any", then
+ *    all paths into this label must have the indicated disposition towards
+ *    asychronous traps ("interrupts").
  *
- *  - "IRQ REQUIRE:", "any", "deferred" or "enabled".  If not "any", then all
- *    paths into this label must have the indicated IRQ disposition.
+ *  - "INTERRUPT ASSUME:", "any", "deferred" or "enabled".  While usually used
+ *    to capture the intent of a single predecessor block, this is also used to
+ *    specify the state of the machine for labels whose entry may be via blocks
+ *    not visible here (_Z26compartment_switcher_entryz) or otherwise not via
+ *    programmatic control flow (exception_entry_asm).
  *
  *  - "LIVE IN:", a list of live (in) registers at this point of the code and/or
  *    - "*": the entire general purpose register file (no CSRs or SCRs implied)
@@ -353,9 +356,16 @@ __Z26compartment_switcher_entryz:
 	/*
 	 * FROM: cross-call
 	 * FROM: malice
-	 * IRQ ASSUME: deferred (loader/boot.cc constructs only IRQ-deferring
-	 *             sentries to this function; the export entry at the end
-	 *             of this file is somewhat fictitious)
+	 * INTERRUPT ASSUME: deferred (loader/boot.cc constructs only
+	 *                   interrupt-deferring sentries to this function; the
+	 *                   export entry at the end of this file is somewhat
+	 *                   fictitious)
+	 *
+	 * INTERRUPT REQUIRE: any (it is acceptable to take interrupts in this part
+	 *                    of the code, since mtdc is a constant pointer to this
+	 *                    thread's trusted stack and we don't access its
+	 *                    register spill area.)
+	 *
 	 * LIVE IN: mtdc, ra, sp, gp, s0, s1, t0, t1, a0, a1, a2, a3, a4, a5
 	 *          (that is, all registers except tp and t2)
 	 *
@@ -364,9 +374,10 @@ __Z26compartment_switcher_entryz:
 	 *        (may be 0 from buggy/malicious scheduler thread)
 	 *  ra: caller return address
 	 *      (at the moment, this is ensured because we enter via an
-	 *      IRQ-disabling forward sentry, which requires ra as the destination
-	 *      register of the cjalr the caller used, but we are not relying on
-	 *      this property, and we hope to relax the switcher's IRQ posture)
+	 *      interrupt-deferring forward sentry, which requires ra as the
+	 *      destination register of the cjalr the caller used, but we are not
+	 *      relying on this property, and we hope to relax the switcher's
+	 *      interrupt posture)
 	 *  sp: nominally, caller's stack pointer; will check integrity below
 	 *  gp: caller state, to be spilled, value unused in switcher
 	 *  s0, s1: caller state, to be spilled, value unused in switcher
@@ -826,7 +837,7 @@ __Z26compartment_switcher_entryz:
 .Lswitch_skip_interrupt_enable:
 	/*
 	 * FROM: above
-	 * IRQ REQUIRE: any (have adopted callee disposition)
+	 * INTERRUPT ASSUME: any (have adopted callee disposition)
 	 *
 	 * Atlas:
 	 *  ra: (still) target function entrypoint
@@ -859,11 +870,13 @@ switcher_after_compartment_call:
 	 * IFROM: above
 	 * FROM: .Lswitch_stack_too_small
 	 * FROM: .Lcommon_force_unwind
-	 * IRQ ASSUME: any (both IRQ-deferring and IRQ-enabling sentries are
-	 *             provided to the callees and can escape for malice's use, and
-	 *             the TrustedStack spill frame is not precious, and nothing
-	 *             that would happen were we are preempted would shift our
-	 *             TrustedStack::frameoffset or the contents of ::frames)
+	 * INTERRUPT ASSUME: any (both interrupt-deferring and interrupt-enabling
+	 *                   sentries are provided to the callees and can escape for
+	 *                   malice's use)
+	 * INTERRUPT REQUIRE: any (the TrustedStack spill frame is not precious and
+	 *                    nothing that would happen were we to be preempted
+	 *                    would shift our TrustedStack::frameoffset or the
+	 *                    contents of ::frames)
 	 * LIVE IN: mtdc, a0, a1
 	 *
 	 * Atlas:
@@ -1043,7 +1056,7 @@ switcher_after_compartment_call:
 .Lswitch_stack_too_small:
 	/*
 	 * FROM: .Lswitch_stack_check_length
-	 * IRQ REQUIRE: any (TrustedStack spill frame is not precious)
+	 * INTERRUPT REQUIRE: any (TrustedStack spill frame is not precious)
 	 * LIVE IN: mtdc
 	 *
 	 * Atlas:
@@ -1063,8 +1076,8 @@ switcher_after_compartment_call:
 .Lswitch_trusted_stack_exhausted:
 	/*
 	 * FROM: .Lswitch_trusted_stack_push
-	 * IRQ REQUIRE: any (all state is in registers, TrustedStack spill frame is
-	 *              not precious)
+	 * INTERRUPT REQUIRE: any (all state is in registers, TrustedStack spill
+	 *                    frame is not precious)
 	 * LIVE IN: mtdc, sp
 	 *
 	 * Atlas:
@@ -1100,8 +1113,12 @@ exception_entry_asm:
 	 * FROM: malice
 	 * FROM: interrupt
 	 * FROM: error
-	 * IRQ ASSUME: deferred (sole entry is via architectural exception path,
-	 *             which unconditionally, atomically defers IRQs)
+	 * INTERRUPT ASSUME: deferred (sole entry is via architectural exception
+	 *                   path, which unconditionally, atomically defers
+	 *                   interrupts)
+	 * INTERRUPT REQUIRE: deferred (we are about to push GPRs to a TrustedStack
+	 *                    spill area and, at that point, have nowhere that we
+	 *                    could safely spill them in a nested interrupt)
 	 * LIVE IN: mcause, mtval, mtdc, *
 	 *
 	 * Atlas:
@@ -1150,7 +1167,7 @@ exception_entry_asm:
 	/*
 	 * FROM: above
 	 * FROM: .Lcommon_thread_exit
-	 * IRQ REQUIRE: deferred (about to set MTDC to nullptr)
+	 * INTERRUPT REQUIRE: deferred (about to set MTDC to nullptr)
 	 * LIVE IN: mcause, mtval, mtdc, sp
 	 *
 	 * Atlas:
@@ -1252,8 +1269,9 @@ exception_entry_asm:
 //.Lexception_scheduler_return:
 	/*
 	 * IFROM: above
-	 * IRQ ASSUME: deferred (reachable only by IRQ-deferring reverse sentry)
-	 * IRQ REQUIRE: deferred (mtdc is zero)
+	 * INTRRUPT ASSUME: deferred (reachable only by interrupt-deferring reverse
+	 *                  sentry created by the jalr above)
+	 * INTERRUPT REQUIRE: deferred (mtdc is zero)
 	 * LIVE IN: a0
 	 *
 	 * Atlas:
@@ -1306,7 +1324,7 @@ exception_entry_asm:
 	cspecialw          mtdc, csp
 //.Lexception_scheduler_return_installed:
 	/*
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * Atlas update: mtdc: TrustedStack pointer
 	 */
 
@@ -1342,7 +1360,7 @@ exception_entry_asm:
 	 * FROM: above
 	 * FROM: .Lhandle_error_install_context
 	 * FROM: .Lhandle_return_context_install
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: mtdc, sp, t2
 	 *
 	 * Atlas:
@@ -1383,7 +1401,7 @@ exception_entry_asm:
 	 * FROM: .Lhandle_error_test_too_many
 	 * FROM: .Lhandle_error_try_stackless
 	 * FROM: .Lswitch_csp_check
-	 * IRQ REQUIRE: any
+	 * INTERRUPT REQUIRE: any
 	 * LIVE IN: mtdc
 	 *
 	 * Atlas:
@@ -1407,7 +1425,7 @@ exception_entry_asm:
 .Lhandle_error:
 	/*
 	 * FROM: .Lexception_might_handle
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: sp
 	 *
 	 * Atlas:
@@ -1523,7 +1541,7 @@ exception_entry_asm:
 	/*
 	 * FROM: above
 	 * FROM: .Lhandle_error_stack_oob
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: sp, tp, s1, t0
 	 * Atlas:
 	 *  sp: pointer to TrustedStack
@@ -1582,7 +1600,7 @@ exception_entry_asm:
 	/*
 	 * FROM: above
 	 * FROM: .Lhandle_error_try_stackless
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: sp, tp, t0, t1, s0
 	 *
 	 * Atlas:
@@ -1601,7 +1619,7 @@ exception_entry_asm:
 	/*
 	 * FROM: above
 	 * FROM: .Lhandle_error_try_stackful
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: sp, tp, t0, t1, s0, a0
 	 *
 	 * Atlas:
@@ -1680,7 +1698,7 @@ exception_entry_asm:
 .Lhandle_error_stack_setup:
 	/*
 	 * FROM: .Lhandle_error_test_stackful
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: ra, sp, gp, t0
 	 *
 	 * Atlas:
@@ -1722,7 +1740,7 @@ exception_entry_asm:
 	/*
 	 * FROM: above
 	 * FROM: .Lhandle_error_stackless_setup
-	 * IRQ REQUIRE: any (see below)
+	 * INTERRUPT REQUIRE: any (see below)
 	 * LIVE IN: mtdc, ra, sp, gp, a0, a1, a2
 	 *
 	 * Atlas:
@@ -1737,8 +1755,8 @@ exception_entry_asm:
 	 * At this point, the TrustedStack spill frame is no longer precious: either
 	 * we have copied it down to the untrusted stack for the stackful handler's
 	 * use or we have abandoned it in deciding to use the stackless handler.
-	 * Thus, our "IRQ REQUIRE: any" above: it's safe to be preemptive here,
-	 * though all paths to us in fact run with IRQs deferred.
+	 * Thus, our "INTERRUPT REQUIRE: any" above: it's safe to be preemptive
+	 * here, though all paths to us in fact run with interrupts deferred.
 	 *
 	 * Since we are not using a sentry, but rather a capability constructed from
 	 * the compartment's PCC (and handler offset value) to enter the
@@ -1758,7 +1776,7 @@ exception_entry_asm:
 	 */
 	csrsi              mstatus, 0x8
 //.Lhandle_error_handler_invoke_irqs:
-	// IRQ ASSUME: enabled
+	// INTERRUPT ASSUME: enabled
 
 	// Clear all other registers and invoke the handler
 	zeroAllRegistersExcept ra, sp, gp, a0, a1, a2
@@ -1767,7 +1785,8 @@ exception_entry_asm:
 	/*
 	 * IFROM: above
 	 * FROM: malice
-	 * IRQ ASSUME: enabled (only IRQ-enabling reverse sentries given out)
+	 * INTERRUPT ASSUME: enabled (only interrupt-enabling reverse sentries
+	 *                   constructed by the jalr above are given out)
 	 * LIVE IN: mtdc, a0, sp
 	 *
 	 * Atlas:
@@ -1798,11 +1817,11 @@ exception_entry_asm:
 	 * manipulates the TrustedStack.
 	 *
 	 * TODO: Eventually we'd like to move this down onto the paths where it
-	 * actually matters and let most of this code run with IRQs enabled.
+	 * actually matters and let most of this code run with interrupts enabled.
 	 */
 	csrci              mstatus, 0x8
 //.Lhandle_error_handler_return_irqs:
-	// IRQ ASSUME: deferred
+	// INTERRUPT ASSUME: deferred
 
 	/*
 	 * Return values are compartment.h's enum ErrorRecoveryBehaviour :
@@ -1814,7 +1833,10 @@ exception_entry_asm:
 	bnez               a0, .Lcommon_force_unwind
 
 //.Lhandle_error_install_context:
-	// IRQ REQUIRE: deferred (TrustedStack spill frame precious, once populated)
+	/*
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame precious, once
+	 *                    populated)
+	 */
 	/*
 	 * We have been asked to install the new register context and resume.  We do
 	 * this by copying the register frame over the save area and entering the
@@ -1902,11 +1924,11 @@ exception_entry_asm:
 .Lcommon_defer_irqs_and_thread_exit:
 	/*
 	 * FROM: switcher_after_compartment_call
-	 * IRQ REQUIRE: any
+	 * INTERRUPT REQUIRE: any
 	 */
 	csrci               mstatus, 0x8
 //.Lcommon_deferred_irqs_and_thread_exit:
-	// IRQ ASSUME: deferred
+	// INTERRUPT ASSUME: deferred
 
 /**
  * Signal to the scheduler that the current thread is finished
@@ -1916,7 +1938,9 @@ exception_entry_asm:
 	 * FROM: above
 	 * FROM: .Lhandle_error_not_switcher (nominally, anyway; the
 	 *       TrustedStack::frameoffset invariants mean we never take that arc).
-	 * IRQ REQUIRE: deferred (about to zero out MTDC and join exception path)
+	 * ITO: .Lexited_thread
+	 * INTERRUPT REQUIRE: deferred (about to zero out MTDC and join exception
+	 *                    path)
 	 * LIVE IN: mtdc
 	 *
 	 * Atlas:
@@ -2012,7 +2036,7 @@ exception_entry_asm:
 .Lhandle_error_in_switcher:
 	/*
 	 * FROM: .Lhandle_error_switcher_pcc
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: mtdc, t1
 	 *
 	 * Atlas:
@@ -2035,7 +2059,7 @@ exception_entry_asm:
 .Lhandle_return_context_install:
 	/*
 	 * FROM: above
-	 * IRQ REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: sp, a0, a1
 	 *
 	 * Atlas:
@@ -2053,8 +2077,8 @@ exception_entry_asm:
 	/*
 	 * FROM: exception_entry_asm
 	 * FROM: .Lexception_reentered
-	 * IRQ REQUIRE: deferred (an IRQ before we reprogram MTCC could escape
-	 *              looping)
+	 * INTERRUPT REQUIRE: deferred (an interrupt before we reprogram MTCC could
+	 *                    escape looping)
 	 */
 	/*
 	 * We've reentered our exception handler, a "double fault" of sorts.  Make
@@ -2088,6 +2112,11 @@ exception_entry_asm:
  * already.
  */
 .Lexited_thread:
+	/*
+	 * FROM: .Lexited_thread
+	 * IFROM: .Lcommon_thread_exit
+	 * INTERRUPT REQUIRE: any
+	 */
 	// The following two instructions don't have compressed variants, make sure
 	// that any future versions don't shrink this and make the applied bounds
 	// too big.
@@ -2124,7 +2153,8 @@ exception_entry_asm:
 __Z23trusted_stack_has_spacei:
 	/*
 	 * FROM: malice
-	 * IRQ ASSUME: deferred
+	 * INTERRUPT ASSUME: deferred
+	 * INTERRUPT REQUIRE: any
 	 * LIVE IN: mtdc, callee-save, ra, a0
 	 *
 	 * Atlas:
@@ -2165,7 +2195,8 @@ __Z23trusted_stack_has_spacei:
 __Z22switcher_recover_stackv:
 	/*
 	 * FROM: malice
-	 * IRQ ASSUME: deferred
+	 * INTERRUPT ASSUME: deferred
+	 * INTERRUPT REQUIRE: any
 	 * LIVE IN: mtdc, callee-save, ra
 	 *
 	 * Atlas:
@@ -2222,7 +2253,8 @@ __Z22switcher_recover_stackv:
 __Z28switcher_thread_hazard_slotsv:
 	/*
 	 * FROM: malice
-	 * IRQ ASSUME: deferred
+	 * INTERRUPT ASSUME: deferred
+	 * INTERRUPT REQUIRE: any
 	 * LIVE IN: mtdc, callee-save, ra
 	 *
 	 * Atlas:
@@ -2246,7 +2278,8 @@ __Z28switcher_thread_hazard_slotsv:
 __Z13thread_id_getv:
 	/*
 	 * FROM: malice
-	 * IRQ ASSUME: deferred
+	 * INTERRUPT ASSUME: deferred
+	 * INTERRUPT REQUIRE: any
 	 * LIVE IN: mtdc, callee-save, ra
 	 *
 	 * Atlas:
@@ -2275,6 +2308,16 @@ __Z13thread_id_getv:
 	.p2align 2
 	.type __Z25stack_lowest_used_addressv,@function
 __Z25stack_lowest_used_addressv:
+	/*
+	 * FROM: malice
+	 * INTERRUPT ASSUME: deferred
+	 * INTERRUPT REQUIRE: any
+	 * LIVE IN: callee-save, ra
+	 *
+	 * Atlas:
+	 *   ra: return pointer (guaranteed because this symbol is reachable only
+	 *       through an interrupt-disabling forward-arc sentry)
+	 */
 	csrr               a0, CSR_MSHWM
 	cret
 
@@ -2285,7 +2328,8 @@ __Z25stack_lowest_used_addressv:
 __Z39switcher_handler_invocation_count_resetv:
 	/*
 	 * FROM: malice
-	 * IRQ ASSUME: deferred
+	 * INTERRUPT ASSUME: deferred
+	 * INTERRUPT REQUIRE: any
 	 * LIVE IN: mtdc, callee-save, ra
 	 *
 	 * Atlas:
@@ -2320,7 +2364,8 @@ __Z39switcher_handler_invocation_count_resetv:
 __Z36switcher_invocation_cpu_features_setjj:
 	/*
 	 * FROM: malice
-	 * IRQ ASSUME: deferred
+	 * INTERRUPT ASSUME: deferred
+	 * INTERRUPT REQUIRE: any
 	 * LIVE IN: mtdc, callee-save, ra
 	 *
 	 * Atlas:
