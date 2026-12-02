@@ -506,8 +506,18 @@ rule("cheriot.generated-source")
 target("cheriot.switcher")
 	add_rules("cheriot.toolchain", "cheriot.baremetal-abi")
 	set_default(false)
-	set_kind("object")
+	set_kind("binary")
+	set_extension(".o")
+
 	add_files(path.join(coredir, "switcher/entry.S"))
+
+	on_load(function (target)
+		target:set("cheriot.type", "switcher")
+		target:add("ldflags",
+		           "--relocatable",
+		           "--no-undefined",
+		           { force = true })
+	end)
 
 -- Build the allocator as a privileged compartment. The allocator is
 -- independent of the firmware image configuration and so can be built as a
@@ -1016,7 +1026,8 @@ rule ("cheriot.firmware.link")
 					(dep:get("cheriot.type") == "compartment") or
 					(dep:get("cheriot.type") == "privileged compartment") or
 					(dep:get("cheriot.type") == "privileged library") or
-					(dep:get("cheriot.type") == "loader")
+					(dep:get("cheriot.type") == "loader") or
+					(dep:get("cheriot.type") == "switcher")
 			end)
 	end)
 

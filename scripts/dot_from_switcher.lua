@@ -84,7 +84,7 @@ local lineix = 1
 -- Read and discard until we get to the good stuff
 for line in infile:lines("*l") do
   debug("HUNT", line)
-  if line:match(".globl __Z26compartment_switcher_entryz") then break end
+  if line:match(".type __Z26compartment_switcher_entryz") then break end
   lineix = lineix + 1
 end
 

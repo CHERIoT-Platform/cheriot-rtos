@@ -230,12 +230,10 @@ __cheriot_switcher_trusted_stack_base_size = TrustedStack_size;
 	.global __cheriot_switcher_trusted_stack_frame_size
 __cheriot_switcher_trusted_stack_frame_size = TrustedStackFrame_size;
 
-switcher_code_start:
-
 # Global for the sealing key.  Stored in the switcher's code section.
 	.section .text, "ax", @progbits
-	.globl compartment_switcher_sealing_key
 	.p2align 3
+.cheriot_switcher_code_start:
 compartment_switcher_sealing_key:
 .Lsealing_key_trusted_stacks:
 	.long 0
@@ -245,21 +243,18 @@ compartment_switcher_sealing_key:
 	.long 0
 # Global for the scheduler's PCC.  Stored in the switcher's code section.
 	.section .text, "ax", @progbits
-	.globl switcher_scheduler_entry_pcc
 	.p2align 3
 switcher_scheduler_entry_pcc:
 	.long 0
 	.long 0
 # Global for the scheduler's CGP.  Stored in the switcher's code section.
 	.section .text, "ax", @progbits
-	.globl switcher_scheduler_entry_cgp
 	.p2align 3
 switcher_scheduler_entry_cgp:
 	.long 0
 	.long 0
 # Global for the scheduler's CSP.  Stored in the switcher's code section.
 	.section .text, "ax", @progbits
-	.globl switcher_scheduler_entry_csp
 	.p2align 3
 switcher_scheduler_entry_csp:
 	.long 0
@@ -349,7 +344,6 @@ switcher_scheduler_entry_csp:
 .endm
 
 	.section .text, "ax", @progbits
-	.globl __Z26compartment_switcher_entryz
 	.p2align 2
 	.type __Z26compartment_switcher_entryz,@function
 __Z26compartment_switcher_entryz:
@@ -863,7 +857,6 @@ __Z26compartment_switcher_entryz:
 	// LIVE OUT: *
 	cjalr              cra
 
-	.globl switcher_after_compartment_call
 switcher_after_compartment_call:
 	/*
 	 * FROM: malice
@@ -1099,9 +1092,8 @@ switcher_after_compartment_call:
 	zeroOne            a1
 	j                  .Lswitch_callee_dead_zeros
 
-.size compartment_switcher_entry, . - compartment_switcher_entry
+.size __Z26compartment_switcher_entryz, . - __Z26compartment_switcher_entryz
 
-	.global  exception_entry_asm
 	.p2align 2
 /**
  * The entry point of all exceptions and interrupts
@@ -2431,23 +2423,28 @@ __Z36switcher_invocation_cpu_features_setjj:
 
 	cret
 
+	.section .text, "ax", @progbits
+	.p2align 2
+.cheriot_switcher_code_end:
+
 // The linker expects export tables to start with space for cgp and pcc, then
 // the compartment error handler.  We should eventually remove that requirement
 // for library export tables, but since they don't consume RAM after loading
 // it's not urgent.
-	.section	.compartment_export_table,"a",@progbits
-.p2align	3
-.space 20, 0
+	.section	.cheriot_export_table,"a",@progbits
+	.p2align	3
+.cheriot_switcher_export_table_start:
+	.space 20, 0
 
 /**
  * Helper that exports a switcher function as a library call.
  */
 .macro export function, prefix=__library_export_libcalls
 	.type	\prefix\function,@object
-	.globl	\prefix\function
+	.global	\prefix\function
 	.p2align	2
 \prefix\function:
-	.half	\function-switcher_code_start
+	.half	\function-.cheriot_switcher_code_start
 	// Number of registers to clear (ignored for library exports)
 	.byte	0
 	// Interrupts disabled.
@@ -2468,3 +2465,37 @@ export __Z13thread_id_getv
 export __Z25stack_lowest_used_addressv
 export __Z39switcher_handler_invocation_count_resetv
 export __Z36switcher_invocation_cpu_features_setjj
+
+.cheriot_switcher_export_table_end:
+
+/*
+ * Build the compartment header here, rather than in the linker script, because
+ * the assembler generates relocation records for us while there is no
+ * equivalent functionality in linker scripts.
+ *
+ * This is sdk/core/loader/types.h's ImgHdr::switcher
+ */
+	.section	.cheriot_compartment_header,"a",@progbits
+// .code: a ImgHdr::ShiftedAddressRange<0>
+// .code.startAddress: Compartment switcher start address
+.word .cheriot_switcher_code_start
+// .code.smallSize: Compartment switcher end
+.half (.cheriot_switcher_code_end - .cheriot_switcher_code_start)
+// .crossReturnEntry: Cross-compartment call return path
+.half (switcher_after_compartment_call - .cheriot_switcher_code_start)
+// .sealingKey: Compartment switcher sealing keys
+.half (compartment_switcher_sealing_key - .cheriot_switcher_code_start)
+// .schedulerPCC: Switcher's copy of the scheduler's PCC.
+.half (switcher_scheduler_entry_pcc - .cheriot_switcher_code_start)
+// .schedulerCGP: Switcher's copy of the scheduler's CGP
+.half (switcher_scheduler_entry_cgp - .cheriot_switcher_code_start)
+// .schedulerCSP: Switcher's copy of the scheduler's CSP
+.half (switcher_scheduler_entry_csp - .cheriot_switcher_code_start)
+// .exceptionEntry: Offset into switcher code to install as MTCC
+.half (exception_entry_asm - .cheriot_switcher_code_start)
+// .exportTable is a ImgHdr::ShiftedAddressRange<0>
+// .exportTable.startAddress: Address of switcher export table
+.word .cheriot_switcher_export_table_start
+// .exportTable.smallSize: Size of the switcher export table
+.half (.cheriot_switcher_export_table_end - \
+       .cheriot_switcher_export_table_start)
