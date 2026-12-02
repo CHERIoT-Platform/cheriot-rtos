@@ -108,29 +108,7 @@ __cap_relocs_end = .;
     __compart_headers = .;
 
     # ImgHdr::switcher
-
-    # .code is a ImgHdr::ShiftedAddressRange<0>
-    # .code.startAddress: Compartment switcher start address
-    LONG(.compartment_switcher_start);
-    # .code.smallSize: Compartment switcher end
-    SHORT(.compartment_switcher_end - .compartment_switcher_start);
-    # .crossReturnEntry: Cross-compartment call return path
-    SHORT(switcher_after_compartment_call - .compartment_switcher_start);
-    # .sealingKey: Compartment switcher sealing keys
-    SHORT(compartment_switcher_sealing_key - .compartment_switcher_start);
-    # .schedulerPCC: Switcher's copy of the scheduler's PCC.
-    SHORT(switcher_scheduler_entry_pcc - .compartment_switcher_start);
-    # .schedulerCGP: Switcher's copy of the scheduler's CGP
-    SHORT(switcher_scheduler_entry_cgp - .compartment_switcher_start);
-    # .schedulerCSP: Switcher's copy of the scheduler's CSP
-    SHORT(switcher_scheduler_entry_csp - .compartment_switcher_start);
-    # .exceptionEntry: Offset into switcher code to install as MTCC
-    SHORT(exception_entry_asm - .compartment_switcher_start);
-    # .exportTable is a ImgHdr::ShiftedAddressRange<0>
-    # .exportTable.startAddress: Address of switcher export table
-    LONG(.switcher_export_table);
-    # .exportTable.smallSize: Size of the switcher export table
-    SHORT(.switcher_export_table_end - .switcher_export_table);
+    */cheriot.switcher.o(.cheriot_compartment_header);
 
     # Lay out the expected privileged compartments.  Each group is an instance
     # of sdk/core/loader/types.h's ImgHdr::PrivilegedCompartment and groups are
@@ -278,10 +256,7 @@ __compart_headers_size = __compart_headers_end - __compart_headers;
     */cheriot.token_library.library(.compartment_export_table);
     .token_library_export_table_end = .;
 
-    . = ALIGN(8);
-    .switcher_export_table = .;
-    */switcher/entry.S.o(.compartment_export_table);
-    .switcher_export_table_end = .;
+    */cheriot.switcher.o(.cheriot_export_table);
 
     @library_exports@
 }
