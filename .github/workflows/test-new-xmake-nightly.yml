@@ -40,6 +40,7 @@ jobs:
         fghack xmake update dev
         sudo apt remove -y xmake
     - name: "Reasonableness check: have a look around ~/.local"
+      if: ${{ always() }}
       run: |
         find ~/.local
         ls -la ~/.local/bin/xmake
