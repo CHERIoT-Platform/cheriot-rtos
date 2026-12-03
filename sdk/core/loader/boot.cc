@@ -1364,22 +1364,15 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	     size_t        offset      = 0,
 	     PermissionSet permissions = PermissionSet{
 	       Permission::Global, Permission::Seal, Permission::Unseal}) {
-		  Debug::log("Creating sealing key {}+{} to store at {} ({}-{})",
-		             lower,
-		             length,
-		             compartment.sealing_key() + offset,
-		             compartment.code.start(),
-		             compartment.code.start() + compartment.code.size());
 		  // Writeable version of the compartment's PCC, for filling in the
 		  // sealing key.
 		  void **location = build<void *, Root::Type::RWStoreL>(
 		    compartment.code, compartment.sealing_key() + offset);
-		  Debug::log("Sealing key location: {}", location);
 		  // Derive a sealing capability of the required length.
 		  auto key =
 		    CHERI::Capability{build<void, Root::Type::Seal>(lower, length)};
 		  key.permissions() &= permissions;
-		  Debug::log("Sealing key: {}", key);
+		  Debug::log("Writing sealing key {} to {}", key, location);
 		  *location = key;
 		  return key;
 	  };
