@@ -93,19 +93,23 @@ ASSERT((SIZEOF(allocator_code) == 0)
 
 __cap_relocs :
 {
-    __cap_relocs = .;
     # FIXME: This currently doesn't do anything.  The linker creates this
     # entire section.  The linker script needs to be modified to create
     # separate caprelocs sections for each section.
     @cap_relocs@
 }
-__cap_relocs_end = .;
 
 # Collect all compartment headers
 # This corresponds to sdk/core/loader/types.h's ImgHdr
 .compartment_headers : ALIGN(4)
 {
     __compart_headers = .;
+
+    # ImgHdr::capRelocs: a ImgHdr::ShiftedAddressRange<2> containing
+    # image-spanning capability relocation records (CapReloc).
+    LONG(ADDR(__cap_relocs));
+    ASSERT((SIZEOF(__cap_relocs) % 4) == 0, "Caprelocs oddly sized");
+    SHORT(SIZEOF(__cap_relocs) / 4);
 
     # ImgHdr::switcher
     */cheriot.switcher.o(.cheriot_compartment_header);

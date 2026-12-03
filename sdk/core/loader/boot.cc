@@ -1103,18 +1103,7 @@ namespace
 	 */
 	void populate_caprelocs(const ImgHdr &image)
 	{
-		// Helper to give the cap relocs section as a range.
-		struct
-		{
-			[[nodiscard]] ptraddr_t start() const
-			{
-				return LA_ABS(__cap_relocs);
-			}
-			[[nodiscard]] size_t size() const
-			{
-				return LA_ABS(__cap_relocs_end) - LA_ABS(__cap_relocs);
-			}
-		} capRelocsSection;
+		auto capRelocsSection = image.capRelocs;
 
 		// Find the library compartment that contains an address in its code or
 		// data section.
