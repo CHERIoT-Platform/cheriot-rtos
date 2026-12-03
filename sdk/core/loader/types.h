@@ -357,6 +357,11 @@ namespace loader
 		              "ShiftedAddressRange should be an address range");
 
 		/**
+		 * Image-spanning capability relocation records
+		 */
+		ShiftedAddressRange<2> capRelocs;
+
+		/**
 		 * The header for the switcher.  This is not a full compartment, it has
 		 * no state other than its code, which contains read-only globals for a
 		 * sealing key and the capabilities required to enter the scheduler.
