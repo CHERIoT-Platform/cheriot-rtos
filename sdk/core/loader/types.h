@@ -642,7 +642,7 @@ namespace loader
 			// This is a random 32-bit number and should be changed whenever
 			// the compartment header layout changes to provide some sanity
 			// checking.
-			return magic == 0xb0531162;
+			return magic == 0x196823d6;
 		}
 
 		/**

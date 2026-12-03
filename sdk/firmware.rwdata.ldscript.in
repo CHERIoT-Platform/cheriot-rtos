@@ -193,7 +193,7 @@ __cap_relocs :
     ## loader versions.
     ## New versions of this can be generated with:
     ## head /dev/random | shasum | cut -c 1-8
-    LONG(0xb0531162);
+    LONG(0x196823d6);
 
     # ImgHdr::libraryCount: number of libraries to process
     SHORT(@library_count@);
