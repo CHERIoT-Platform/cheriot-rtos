@@ -401,6 +401,11 @@ namespace loader
 			uint16_t schedulerCSP;
 
 			/**
+			 * The offset into the switcher's PCC that is exception_entry_asm.
+			 */
+			uint16_t exceptionEntry;
+
+			/**
 			 * Export table address and length.
 			 *
 			 * The first export is "well known" to be the compartment switcher
@@ -440,6 +445,15 @@ namespace loader
 			{
 				return code.start() + schedulerCSP;
 			}
+
+			/**
+			 * The location of exception_entry_asm as a full address.
+			 */
+			[[nodiscard]] ptraddr_t exception_entry() const
+			{
+				return code.start() + exceptionEntry;
+			}
+
 		} switcher;
 
 		/**

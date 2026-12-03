@@ -124,6 +124,8 @@ __cap_relocs_end = .;
     SHORT(switcher_scheduler_entry_cgp - .compartment_switcher_start);
     # .schedulerCSP: Switcher's copy of the scheduler's CSP
     SHORT(switcher_scheduler_entry_csp - .compartment_switcher_start);
+    # .exceptionEntry: Offset into switcher code to install as MTCC
+    SHORT(exception_entry_asm - .compartment_switcher_start);
     # .exportTable is a ImgHdr::ShiftedAddressRange<0>
     # .exportTable.startAddress: Address of switcher export table
     LONG(.switcher_export_table);

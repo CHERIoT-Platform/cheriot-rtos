@@ -1571,8 +1571,9 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 #endif
 
 	// Set up the exception entry point
-	auto exceptionEntry = build_pcc<SwitcherPccPermissions>(imgHdr.switcher);
-	exceptionEntry.address() = LA_ABS(exception_entry_asm);
+	auto exceptionEntry =
+	  build<void, Root::Type::Execute, SwitcherPccPermissions>(
+	    imgHdr.switcher.code, imgHdr.switcher.exception_entry());
 	asm volatile("cspecialw mtcc, %0" ::"C"(exceptionEntry.get()));
 	Debug::log("Set exception entry point to {}", exceptionEntry);
 
