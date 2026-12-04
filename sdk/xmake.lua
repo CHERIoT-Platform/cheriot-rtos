@@ -356,13 +356,6 @@ local function defines_from_list_and_table(xmake_raise, defines_array, defines_t
 	return result
 end
 
--- A specialized form of defines_from_list_and_table for per-component defines.
-local function rtos_defines_for_component(xmake_raise, board, component)
-	return defines_from_list_and_table(xmake_raise,
-		board.rtos_defines and board.rtos_defines[component],
-		board.rtos_preprocessor_defines and board.rtos_preprocessor_defines[component])
-end
-
 -- Common rules for most CHERIoT builds
 rule("cheriot.toolchain", function ()
 	on_load(function (target)
@@ -513,8 +506,18 @@ rule("cheriot.generated-source")
 target("cheriot.switcher")
 	add_rules("cheriot.toolchain", "cheriot.baremetal-abi")
 	set_default(false)
-	set_kind("object")
+	set_kind("binary")
+	set_extension(".o")
+
 	add_files(path.join(coredir, "switcher/entry.S"))
+
+	on_load(function (target)
+		target:set("cheriot.type", "switcher")
+		target:add("ldflags",
+		           "--relocatable",
+		           "--no-undefined",
+		           { force = true })
+	end)
 
 -- Build the allocator as a privileged compartment. The allocator is
 -- independent of the firmware image configuration and so can be built as a
@@ -529,6 +532,7 @@ target("cheriot.allocator")
 		"cheriot.component-stack-checks",
 		"cheriot.subobject-bounds",
 		"cheriot.board.define.revokable_memory")
+	add_rules("cheriot.board.defines.rtos_component", { component = "allocator" })
 	add_files(path.join(coredir, "allocator/main.cc"))
 	add_deps("locks")
 	add_deps("compartment_helpers")
@@ -544,7 +548,6 @@ target("cheriot.allocator")
 		if board.revoker and board.revoker ~= "software" then
 			target:add("deps", "cheriot.board.interrupts")
 		end
-		target:add("defines", rtos_defines_for_component(raise, board, "allocator"))
 	end)
 
 -- Add the allocator to the firmware image if enabled.
@@ -736,6 +739,22 @@ rule("cheriot.board.define.revokable_memory")
 		end
 		target:add("defines",
 			"REVOKABLE_MEMORY_START=" .. format("0x%x", revokable_memory_start))
+	end)
+
+-- Add defines from the board's rtos_preprocessor_define-s under the keyed
+-- component specified by this rule's extraconf "component" key.
+rule("cheriot.board.defines.rtos_component")
+	after_config(function(target)
+		local board = get_config("cheriot.board").info
+		local component =
+		  target:extraconf("rules",
+		                   "cheriot.board.defines.rtos_component",
+		                   "component")
+
+		target:add("defines", defines_from_list_and_table(raise,
+		  board.rtos_defines and board.rtos_defines[component],
+		  board.rtos_preprocessor_defines and board.rtos_preprocessor_defines[component])
+		)
 	end)
 
 rule("cheriot.board.ldscript.conf")
@@ -1007,7 +1026,8 @@ rule ("cheriot.firmware.link")
 					(dep:get("cheriot.type") == "compartment") or
 					(dep:get("cheriot.type") == "privileged compartment") or
 					(dep:get("cheriot.type") == "privileged library") or
-					(dep:get("cheriot.type") == "loader")
+					(dep:get("cheriot.type") == "loader") or
+					(dep:get("cheriot.type") == "switcher")
 			end)
 	end)
 
@@ -1506,7 +1526,8 @@ rule("cheriot.loader.base")
 	         "cheriot.reachability_check",
 	         "cheriot.component-debug",
 	         "cheriot.baremetal-abi",
-	         "cheriot.subobject-bounds")
+	         "cheriot.subobject-bounds",
+	         "cheriot.board.defines.rtos_component")
 
 	on_load(function (target)
 		target:set("default", false)
@@ -1530,6 +1551,11 @@ rule("cheriot.loader.base")
 		target:set("optimize", "fast")
 		target:set("languages", "c23", "cxx23")
 
+		target:extraconf_set("rules",
+		                     "cheriot.board.defines.rtos_component",
+		                     "component",
+		                     "loader")
+
 		-- When linking, generate a relocatable object and use the indicated
 		-- custom linker script (via xmake's built-in rule for such things,
 		-- fished out through its file-extension based lookup mechanism).
@@ -1542,7 +1568,6 @@ rule("cheriot.loader.base")
 	after_load(function (target)
 		local board_target = target:dep("cheriot.board")
 		local board = board_target:get("cheriot.board_info")
-		target:add("defines", rtos_defines_for_component(raise, board, "loader"))
 	end)
 
 -- Build the loader.
@@ -1565,6 +1590,7 @@ function firmware(name)
 	-- this to create threads.
 	target(name .. ".scheduler")
 		add_rules("cheriot.privileged-compartment", "cheriot.component-debug", "cheriot.component-stack-checks", "cheriot.subobject-bounds")
+		add_rules("cheriot.board.defines.rtos_component", { component = "scheduler" })
 		add_deps("locks", "crt", "atomic1")
 		add_deps("compartment_helpers")
 		add_deps("cheriot.board.interrupts")
@@ -1577,7 +1603,6 @@ function firmware(name)
 		end)
 		after_load(function (target)
 			local board = target:dep("cheriot.board"):get("cheriot.board_info")
-			target:add("defines", rtos_defines_for_component(raise, board, "scheduler"))
 
 			if board.interrupts then
 				-- Define the macro that's used to initialise the scheduler's interrupt configuration.

@@ -1103,18 +1103,7 @@ namespace
 	 */
 	void populate_caprelocs(const ImgHdr &image)
 	{
-		// Helper to give the cap relocs section as a range.
-		struct
-		{
-			[[nodiscard]] ptraddr_t start() const
-			{
-				return LA_ABS(__cap_relocs);
-			}
-			[[nodiscard]] size_t size() const
-			{
-				return LA_ABS(__cap_relocs_end) - LA_ABS(__cap_relocs);
-			}
-		} capRelocsSection;
+		auto capRelocsSection = image.capRelocs;
 
 		// Find the library compartment that contains an address in its code or
 		// data section.
@@ -1348,13 +1337,12 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	// Despite being exposed as a normal export, we still build the sentry by
 	// hand and, at the moment, ignore its IRQ disposition flags in favor of
 	// hardcoding the value here.
-	Debug::log("Setting compartment switcher");
 	auto switcherEntry =
 	  build<ExportEntry>(imgHdr.switcher.exportTable.start() + 20,
 	                     imgHdr.switcher.exportTable.size());
+	Debug::log("Switcher exports: {}", switcherEntry);
 	switcherPCC.address() = switcherPCC.base() + switcherEntry->functionStart;
-	Debug::log("Setting compartment switcher address: {}",
-	           switcherPCC.address());
+	Debug::log("Setting compartment switcher entry: {}", switcherPCC);
 	switcherPCC = seal_entry(switcherPCC, InterruptStatus::Disabled);
 
 	auto setSealingKey =
@@ -1364,22 +1352,15 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	     size_t        offset      = 0,
 	     PermissionSet permissions = PermissionSet{
 	       Permission::Global, Permission::Seal, Permission::Unseal}) {
-		  Debug::log("Creating sealing key {}+{} to store at {} ({}-{})",
-		             lower,
-		             length,
-		             compartment.sealing_key() + offset,
-		             compartment.code.start(),
-		             compartment.code.start() + compartment.code.size());
 		  // Writeable version of the compartment's PCC, for filling in the
 		  // sealing key.
 		  void **location = build<void *, Root::Type::RWStoreL>(
 		    compartment.code, compartment.sealing_key() + offset);
-		  Debug::log("Sealing key location: {}", location);
 		  // Derive a sealing capability of the required length.
 		  auto key =
 		    CHERI::Capability{build<void, Root::Type::Seal>(lower, length)};
 		  key.permissions() &= permissions;
-		  Debug::log("Sealing key: {}", key);
+		  Debug::log("Writing sealing key {} to {}", key, location);
 		  *location = key;
 		  return key;
 	  };
@@ -1579,8 +1560,9 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 #endif
 
 	// Set up the exception entry point
-	auto exceptionEntry = build_pcc<SwitcherPccPermissions>(imgHdr.switcher);
-	exceptionEntry.address() = LA_ABS(exception_entry_asm);
+	auto exceptionEntry =
+	  build<void, Root::Type::Execute, SwitcherPccPermissions>(
+	    imgHdr.switcher.code, imgHdr.switcher.exception_entry());
 	asm volatile("cspecialw mtcc, %0" ::"C"(exceptionEntry.get()));
 	Debug::log("Set exception entry point to {}", exceptionEntry);
 

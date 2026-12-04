@@ -357,6 +357,11 @@ namespace loader
 		              "ShiftedAddressRange should be an address range");
 
 		/**
+		 * Image-spanning capability relocation records
+		 */
+		ShiftedAddressRange<2> capRelocs;
+
+		/**
 		 * The header for the switcher.  This is not a full compartment, it has
 		 * no state other than its code, which contains read-only globals for a
 		 * sealing key and the capabilities required to enter the scheduler.
@@ -401,6 +406,11 @@ namespace loader
 			uint16_t schedulerCSP;
 
 			/**
+			 * The offset into the switcher's PCC that is exception_entry_asm.
+			 */
+			uint16_t exceptionEntry;
+
+			/**
 			 * Export table address and length.
 			 *
 			 * The first export is "well known" to be the compartment switcher
@@ -440,6 +450,15 @@ namespace loader
 			{
 				return code.start() + schedulerCSP;
 			}
+
+			/**
+			 * The location of exception_entry_asm as a full address.
+			 */
+			[[nodiscard]] ptraddr_t exception_entry() const
+			{
+				return code.start() + exceptionEntry;
+			}
+
 		} switcher;
 
 		/**
@@ -623,7 +642,7 @@ namespace loader
 			// This is a random 32-bit number and should be changed whenever
 			// the compartment header layout changes to provide some sanity
 			// checking.
-			return magic == 0xb0531162;
+			return magic == 0x196823d6;
 		}
 
 		/**

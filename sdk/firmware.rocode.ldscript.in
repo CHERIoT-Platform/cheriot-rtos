@@ -23,12 +23,10 @@ _start = .;
 
 __compart_pccs = .;
 
-compartment_switcher_code : CAPALIGN
+cheriot_switcher_code : CAPALIGN
 {
-    .compartment_switcher_start = .;
-    */switcher/entry.S.o(.text);
+    */cheriot.switcher.o(.text);
 }
-.compartment_switcher_end = .;
 
 scheduler_code : CAPALIGN
 {
