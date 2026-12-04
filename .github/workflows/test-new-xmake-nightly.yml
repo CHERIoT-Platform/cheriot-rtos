@@ -24,7 +24,7 @@ jobs:
       options: --user 1001
     steps:
     - name: Checkout repository and submodules
-      uses: actions/checkout@v3
+      uses: actions/checkout@v7
       with:
         submodules: recursive
     # `xmake update` spawns `xmake` in the background, which is challenging.
@@ -40,6 +40,7 @@ jobs:
         fghack xmake update dev
         sudo apt remove -y xmake
     - name: "Reasonableness check: have a look around ~/.local"
+      if: ${{ always() }}
       run: |
         find ~/.local
         ls -la ~/.local/bin/xmake
