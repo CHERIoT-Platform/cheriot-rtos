@@ -1506,45 +1506,54 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	           ret.switcherSchedulerExceptionEntryPCC,
 	           ret.switcherSchedulerExceptionEntryCSP);
 
-#ifdef SOFTWARE_REVOKER
-	// If we are using a software revoker then we need to provide it with some
-	// terrifyingly powerful capabilities.  These break some of the rules that
-	// we enforce for everything else (e.g. they may point to stacks
-	// but are reachable from a global).  The only code that
-	// accesses these in the revoker is very small and amenable to auditing
-	// (the only memory accesses are a load and a store back at the same
-	// location, with interrupts disabled, to trigger the load barrier).
+	if (auto revoker = imgHdr.privilegedCompartments.software_revoker();
+	    revoker.code.size() != 0)
+	{
+		/*
+		 * If we are using a software revoker then we need to provide it with
+		 * some terrifyingly powerful capabilities.  These break some of the
+		 * rules that we enforce for everything else (e.g. they may point to
+		 * stacks but are reachable from a global).  The only code that accesses
+		 * these in the revoker is very small and amenable to auditing (the only
+		 * memory accesses are a load and a store back at the same location,
+		 * with interrupts disabled, to trigger the load barrier).
+		 */
 
-	// The scary capabilities are stored at the beginning of the software
-	// revoker compartment. At the moment we only need one.
-	auto scaryCapabilities = build<Capability<void>,
-	                               Root::Type::RWStoreL,
-	                               Root::Permissions<Root::Type::RWStoreL>,
-	                               /* Precise: */ true>(
-	  imgHdr.privilegedCompartments.software_revoker().code.start(),
-	  sizeof(void *));
-	Debug::log("Writing scary capabilities for software revoker to {}",
-	           scaryCapabilities);
-	// Construct a capability to all RW globals, stacks and heap.
-	// We use an imprecise set-bounds operation here because we need to ensure
-	// that the region is completely scanned and scanning slightly more is
-	// not a problem unless the revoker is compromised.  The software revoker
-	// already has a terrifying set of rights, so this doesn't really make
-	// things worse and is another good reason to use a hardware revoker.
-	// Given that hardware revokers are lower power, faster, and more secure,
-	// there's little reason for the software revoker to be used for anything
-	// other than testing.
-	scaryCapabilities[0] = build<void,
-	                             Root::Type::RWStoreL,
-	                             Root::Permissions<Root::Type::RWStoreL>,
-	                             /* Precise: */ false>(
-	  LA_ABS(__revoker_scan_start),
-	  LA_ABS(__export_mem_heap_end) - LA_ABS(__revoker_scan_start));
-	scaryCapabilities[0].address() = scaryCapabilities[0].base();
-	Debug::log("Wrote scary cap[0]={} requested_start={}",
-	           scaryCapabilities[0],
-	           LA_ABS(__revoker_scan_start));
-#endif
+		/*
+		 * The scary capabilities are stored at the beginning of the software
+		 * revoker compartment. At the moment we only need one.
+		 */
+		auto scaryCapabilities =
+		  build<Capability<void>,
+		        Root::Type::RWStoreL,
+		        Root::Permissions<Root::Type::RWStoreL>,
+		        /* Precise: */ true>(revoker.code.start(), sizeof(void *));
+
+		Debug::log("Writing scary capabilities for software revoker to {}",
+		           scaryCapabilities);
+
+		/*
+		 * Construct a capability to all RW globals, stacks and heap.  We use an
+		 * imprecise set-bounds operation here because we need to ensure that
+		 * the region is completely scanned and scanning slightly more is not a
+		 * problem unless the revoker is compromised.  The software revoker
+		 * already has a terrifying set of rights, so this doesn't really make
+		 * things worse and is another good reason to use a hardware revoker.
+		 * Given that hardware revokers are lower power, faster, and more
+		 * secure, there's little reason for the software revoker to be used for
+		 * anything other than testing.
+		 */
+		scaryCapabilities[0] =
+		  build<void,
+		        Root::Type::RWStoreL,
+		        Root::Permissions<Root::Type::RWStoreL>,
+		        /* Precise: */ false>(imgHdr.revokerSweepRange);
+		scaryCapabilities[0].address() = scaryCapabilities[0].base();
+
+		Debug::log("Wrote scary cap[0]={} requested_start={}",
+		           scaryCapabilities[0],
+		           LA_ABS(__revoker_scan_start));
+	}
 
 	// Set up the exception entry point
 	ret.switcherExceptionEntryPCC =

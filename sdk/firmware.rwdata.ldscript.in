@@ -116,6 +116,13 @@ __cap_relocs :
     LONG(__export_mem_heap);
     LONG(__export_mem_heap_end);
 
+    # ImgHdr::revocationScanRange: a ImgHdr::BigAddressRange containing the
+    # region swept by the revoker.  The loader uses this only when the
+    # application is linked against the software revoker implementation, but
+    # it's not harmful to have in general.
+    LONG(__revoker_scan_start);
+    LONG(__export_mem_heap_end);
+
     # ImgHdr::switcher
     */cheriot.switcher.o(.cheriot_compartment_header);
 

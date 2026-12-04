@@ -411,6 +411,11 @@ namespace loader
 		BigAddressRange heapArenaRange;
 
 		/**
+		 * Range of addresses swept by the revoker
+		 */
+		BigAddressRange revokerSweepRange;
+
+		/**
 		 * The header for the switcher.  This is not a full compartment, it has
 		 * no state other than its code, which contains read-only globals for a
 		 * sealing key and the capabilities required to enter the scheduler.
@@ -582,11 +587,8 @@ namespace loader
 				Allocator,
 				/// The fast token unsealer
 				TokenLibrary,
-#ifdef SOFTWARE_REVOKER
-				/// The software revoker.  This privileged compartment is
-				/// optional.
+				/// The software revoker implementation, if any.
 				SoftwareRevoker,
-#endif
 				/// The number of privileged compartments.
 				PrivilegedCompartmentCount
 			};
@@ -622,18 +624,15 @@ namespace loader
 				return compartments[TokenLibrary];
 			}
 
-#ifdef SOFTWARE_REVOKER
 			/**
-			 * Returns a reference to the software revoker's header.
-			 *
-			 * The software revoker may not exist in a firmware image, this
-			 * method will be hidden at compile time if this is the case.
+			 * Returns a reference to the software revoker's header.  The code
+			 * size will be zero if there is no such compartment in the
+			 * application.
 			 */
 			[[nodiscard]] const PrivilegedCompartment &software_revoker() const
 			{
 				return compartments[SoftwareRevoker];
 			}
-#endif
 
 			/**
 			 * Returns an iterator for privileged compartments.

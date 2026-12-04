@@ -1307,8 +1307,20 @@ rule("cheriot.firmware.ldscript.conf")
 				"\n\t\tSHORT(.software_revoker_export_table_end - .software_revoker_export_table);\n" ..
 				"\n\t\tLONG(0);" ..
 				"\n\t\tSHORT(0);\n"
+		else
+			-- sdk/core/loader/types.h:/PrivilegedCompartment
+			ldscript_substitutions.software_revoker_header =
+				"\n\t\tLONG(0);" ..
+				"\n\t\tSHORT(0);" ..
+				"\n\t\tLONG(0);" ..
+				"\n\t\tSHORT(0);" ..
+				"\n\t\tLONG(0)" ..
+				"\n\t\tSHORT(0)" ..
+				"\n\t\tLONG(0);" ..
+				"\n\t\tSHORT(0);\n" ..
+				"\n\t\tLONG(0);" ..
+				"\n\t\tSHORT(0);\n"
 		end
-
 
 		-- Process all of the library dependencies.
 		local library_count = 0
