@@ -357,9 +357,58 @@ namespace loader
 		              "ShiftedAddressRange should be an address range");
 
 		/**
+		 * Helper for encapsulating an address range of large or oddly-sized
+		 * lenthgs.
+		 */
+		struct __packed BigAddressRange
+		{
+			/**
+			 * Start address.
+			 */
+			ptraddr_t startAddress;
+
+			/**
+			 * End address.
+			 */
+			ptraddr_t endAddress;
+
+			/**
+			 * Returns the start address.
+			 */
+			[[nodiscard]] ptraddr_t start() const
+			{
+				return startAddress;
+			}
+
+			/**
+			 * Returns the size as a 32-bit value.
+			 */
+			[[nodiscard]] size_t size() const
+			{
+				return endAddress - startAddress;
+			}
+
+			/**
+			 * Returns the end address.
+			 */
+			[[nodiscard]] ptraddr_t end() const
+			{
+				return endAddress;
+			}
+		};
+
+		static_assert(IsAddressRange<BigAddressRange>,
+		              "BigAddressRange should be an address range");
+
+		/**
 		 * Image-spanning capability relocation records
 		 */
 		ShiftedAddressRange<2> capRelocs;
+
+		/**
+		 * Heap allocator areana range
+		 */
+		BigAddressRange heapArenaRange;
 
 		/**
 		 * The header for the switcher.  This is not a full compartment, it has
@@ -529,7 +578,7 @@ namespace loader
 			{
 				/// The scheduler
 				Scheduler,
-				/// The memory allocator
+				/// The memory allocator, if any.
 				Allocator,
 				/// The fast token unsealer
 				TokenLibrary,
@@ -557,7 +606,8 @@ namespace loader
 			}
 
 			/**
-			 * Returns a reference to the allocator's header.
+			 * Returns a reference to the allocator's header.  The code size
+			 * will be zero if there is no such compartment in the application.
 			 */
 			[[nodiscard]] const PrivilegedCompartment &allocator() const
 			{

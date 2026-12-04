@@ -565,9 +565,8 @@ namespace
 			{
 				if (&sourceCompartment == &image.allocator())
 				{
-					if (entry.address == LA_ABS(__export_mem_heap) &&
-					    (entry.size() == (LA_ABS(__export_mem_heap_end) -
-					                      LA_ABS(__export_mem_heap))))
+					if ((entry.address == image.heapArenaRange.start()) &&
+					    (entry.size() == image.heapArenaRange.size()))
 					{
 						ptraddr_t end = entry.address + entry.size();
 						Debug::log(

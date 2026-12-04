@@ -111,6 +111,11 @@ __cap_relocs :
     ASSERT((SIZEOF(__cap_relocs) % 4) == 0, "Caprelocs oddly sized");
     SHORT(SIZEOF(__cap_relocs) / 4);
 
+    # ImgHdr::heapArenaRange: a ImgHdr::BigAddressRange containing the location
+    # and size of the heap allocator's arena.
+    LONG(__export_mem_heap);
+    LONG(__export_mem_heap_end);
+
     # ImgHdr::switcher
     */cheriot.switcher.o(.cheriot_compartment_header);
 
