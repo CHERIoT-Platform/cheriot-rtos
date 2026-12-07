@@ -741,70 +741,67 @@ namespace
 			return buildMMIO();
 		}
 
+		if (contains(
+		      sourceCompartment.sealedObjects, entry.address, entry.size()))
 		{
-			if (contains(
-			      sourceCompartment.sealedObjects, entry.address, entry.size()))
+			auto sealingType =
+			  build<uint32_t,
+			        Root::Type::RWGlobal,
+			        PermissionSet{Permission::Load, Permission::Store}>(
+			    entry.address);
+			// TODO: This currently places a restriction that data memory
+			// can't be in the low 64 KiB of the address space.  That may be
+			// too restrictive. If we haven't visited this sealed object
+			// yet, then we should update its first word to point to the
+			// sealing type.
+			if (*sealingType > std::numeric_limits<
+			                     decltype(ExportEntry::functionStart)>::max())
 			{
-				auto sealingType =
-				  build<uint32_t,
-				        Root::Type::RWGlobal,
-				        PermissionSet{Permission::Load, Permission::Store}>(
-				    entry.address);
-				// TODO: This currently places a restriction that data memory
-				// can't be in the low 64 KiB of the address space.  That may be
-				// too restrictive. If we haven't visited this sealed object
-				// yet, then we should update its first word to point to the
-				// sealing type.
-				if (*sealingType >
-				    std::numeric_limits<
-				      decltype(ExportEntry::functionStart)>::max())
-				{
-					auto typeAddress = *sealingType;
-					auto findExport  = [&](auto &compartment) {
-						if (contains<ExportEntry>(compartment.exportTable,
-						                          typeAddress))
-						{
-							auto exportEntry = build<ExportEntry>(
-							  compartment.exportTable, typeAddress);
-							Debug::Invariant(
-							  exportEntry->is_sealing_type(),
-							  "Sealed object points to invalid sealing type");
-							*sealingType = exportEntry->functionStart;
-							return true;
-						}
-						return false;
-					};
-					bool found = findExport(image.allocator());
-					found |= findExport(image.scheduler());
-					for (auto &compartment : image.compartments())
+				auto typeAddress = *sealingType;
+				auto findExport  = [&](auto &compartment) {
+					if (contains<ExportEntry>(compartment.exportTable,
+					                          typeAddress))
 					{
-						if (found)
-						{
-							break;
-						}
-						found = findExport(compartment);
+						auto exportEntry = build<ExportEntry>(
+						  compartment.exportTable, typeAddress);
+						Debug::Invariant(
+						  exportEntry->is_sealing_type(),
+						  "Sealed object points to invalid sealing type");
+						*sealingType = exportEntry->functionStart;
+						return true;
 					}
-					Debug::Invariant(*sealingType != typeAddress,
-					                 "Invalid sealed object {}",
-					                 typeAddress);
+					return false;
+				};
+				bool found = findExport(image.allocator());
+				found |= findExport(image.scheduler());
+				for (auto &compartment : image.compartments())
+				{
+					if (found)
+					{
+						break;
+					}
+					found = findExport(compartment);
 				}
-				Debug::Invariant(
-				  (entry.address & 0x7) == 0,
-				  "Sealed objects must be 8-byte aligned, address {} is not",
-				  entry.address);
-				// Seal with the static token sealing key
-				Capability object = build(entry.address, entry.size());
-				// The address of the sealed object is the start of the object,
-				// not the header
-				object.address() += sizeof(TokenObjectHeader);
-				// Set all user-defined permissions.  These may be explicitly
-				// reduced for imported objects in a later version.
-				object.address() += 7;
-				Capability sealedObject =
-				  object.seal(build<void, Root::Type::Seal>(StaticToken, 1));
-				Debug::log("Static sealed object: {}", sealedObject);
-				return sealedObject;
+				Debug::Invariant(*sealingType != typeAddress,
+				                 "Invalid sealed object {}",
+				                 typeAddress);
 			}
+			Debug::Invariant(
+			  (entry.address & 0x7) == 0,
+			  "Sealed objects must be 8-byte aligned, address {} is not",
+			  entry.address);
+			// Seal with the static token sealing key
+			Capability object = build(entry.address, entry.size());
+			// The address of the sealed object is the start of the object,
+			// not the header
+			object.address() += sizeof(TokenObjectHeader);
+			// Set all user-defined permissions.  These may be explicitly
+			// reduced for imported objects in a later version.
+			object.address() += 7;
+			Capability sealedObject =
+			  object.seal(build<void, Root::Type::Seal>(StaticToken, 1));
+			Debug::log("Static sealed object: {}", sealedObject);
+			return sealedObject;
 		}
 
 		for (auto &compartment : image.privilegedCompartments)
