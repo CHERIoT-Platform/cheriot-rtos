@@ -149,7 +149,10 @@
 
 	// ca4 still has the RW memory root; nothing to change
 
-	// Reserve 16 bytes at the top of the stack to later hold the hazard pointer slot
+	/*
+	 * Reserve 16 bytes at the top of the stack to later hold the hazard pointer
+	 * slot
+	 */
 	cincoffset		csp, csp, -ThreadHeapHazards_size
 
 	/*
@@ -190,7 +193,7 @@
 	/*
 	 * Fib to the switcher that we've been created by the loader and so have an
 	 * active 0-th TrustedStackFrame.  This matters only for invoking the
-	 * initializers below and keeps the switcher from taking a cross-return out
+	 * initialisers below and keeps the switcher from taking a cross-return out
 	 * of the 0th frame as a thread exit.
 	 */
 	li				a1, TrustedStack_size
@@ -205,10 +208,17 @@
 					      TrustedStackFrame_offset_cpuFeatures)(ca3)
 
 	cspecialw		mtdc, ca3
-	// Initialise the stack high-water mark registers
+
+	/*
+	 * Initialise the stack high-water mark registers as if we have used the
+	 * entirety of the loader stack.  The first cross-call (into an initialiser
+	 * or the scheduler's initialization hook) will zero up to csp's address at
+	 * time of call.
+	 */
 	cgetbase		a1, csp
 	csrw			CSR_MSHWMB, a1
 	csrw			CSR_MSHWM, a1
+
 	/*
 	 * Set up dummy hazard-pointer space in this trusted stack frame.
 	 * The switcher wants to zero this on call and return, so make sure that it
@@ -242,21 +252,31 @@
 	cincoffset		ca0, ca0, 8
 	bltu			a0, a1, .Lzero_heap
 
-
-	// Get the array of initialisers and the switcher PCC
+	/*
+	 * Get the array of initialisers and the switcher PCC into
+	 * switcher-preserved ("callee-save") psABI registers; these will be
+	 * invariant while looping over initialisers.
+	 */
 	clc				cs0, SchedulerEntryInfo_offset_switcherPCC(csp)
 	clc				cs1, SchedulerEntryInfo_offset_initialiserList(csp)
+
 	// Loop prelude
 .Lnext_initialiser:
 	// Get the end of the initialiser list
 	cgettop			t1, cs1
-	// Loop exit 
+	// Loop exit
 	bge				s1, t1, .Ldone_initialisers
 
 	// Loop body
 	// Load the sealed capability for the entry point
 	clc				ct1, 0(cs1)
-	// Call the switcher
+	/*
+	 * Call the switcher.  We have verified (over in boot.cc) that initialisers
+	 * take zero arguments, and so this call is going to zero all argument
+	 * registers (a0 through a5) before entry to the untrusted function.  The
+	 * switcher always returns to us with a2 through a5 (the argument and not
+	 * also return registers) zeroed.
+	 */
 	cjalr			cs0
 	// Increment the array pointer
 	cincoffset		cs1, cs1, 8
@@ -283,7 +303,11 @@
 	// Clear s1, so its old contents are't spilled on the stack
 	zeroOne         s1
 
-	// Call the scheduler initialisation function.
+	/*
+	 * Call the scheduler initialisation function (via the switcher).  We have
+	 * verified (over in boot.cc) that this function takes exactly one argument,
+	 * meaning that we don't have to worry about the contents of a1 from above.
+	 */
 	cjalr			cs0
 
 	/*
