@@ -241,6 +241,9 @@ __cap_relocs :
 }
 __compart_headers_size = __compart_headers_end - __compart_headers;
 
+ASSERT(__ordinary_compartment_headers_end == .thread_config_start,
+  "Thread config does not immediately follow ordinary compartment headers")
+
 # These (code and data) need to be kept in separate sections, since the linker
 # resolves relocations as PCC- or CGP-relative based on the flags of the output
 # section containing the relocation symbol.

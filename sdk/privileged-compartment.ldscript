@@ -21,6 +21,12 @@ SECTIONS
 	.compartment_sealing_keys : ALIGN(8)
 	{
 		# Start of the compartment's PCC region
+		#
+		# This relies on the processing in sdk/firmware.rocode.ldscript.in to
+		# ensure that this section immediately preceeds the import table!  The
+		# loader knows how many (and which) (un)sealing keys exist in each of
+		# the privileged compartments it processes.  There is no mechanism for
+		# compartments to ask for these!
 		HIDDEN(__compartment_pcc_start = .);
 		# The sealing keys for this compartment is before the import table, if they exist
 		*(.sealing_key1*)
