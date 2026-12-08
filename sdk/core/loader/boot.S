@@ -178,12 +178,12 @@
 	// Call to loader_entry_point.
 	cjalr			cra
 
+.Lstart_ephemeral_after_loader:
+
 	/*
 	 * Prepare a trusted stack for the idle thread.  This structure is almost
 	 * entirely present to simplify the scheduler.  Unlike other trusted stacks
 	 * in the system, it does not make reference to a compartment export table.
-	 *
-	 * This clobbers mtdc's initial value of the RW root.
 	 */
 	la_abs			a3, bootTStack
 	li				a1, BOOT_TSTACK_SIZE
@@ -207,8 +207,6 @@
 	csh				a1, (TrustedStack_offset_frames + \
 					      TrustedStackFrame_offset_cpuFeatures)(ca3)
 
-	cspecialw		mtdc, ca3
-
 	/*
 	 * Initialise the stack high-water mark registers as if we have used the
 	 * entirety of the loader stack.  The first cross-call (into an initialiser
@@ -231,12 +229,24 @@
 	csc				ca2, TrustedStack_offset_hazardPointers(ca3)
 
 	/*
+	 * At this point, we look enough like a RTOS thread that we're justified in
+	 * installing ourselves to mtdc and the switcher exception vector to mtcc.
+	 *
+	 * This clobbers mtdc's initial value (the RW root) and mtcc's initial value
+	 * (a RX root).
+	 */
+	cspecialw		mtdc, ca3
+	clc				ca2, \
+	  SchedulerEntryInfo_offset_switcherExceptionEntryPCC(csp)
+	cspecialw		mtcc, ca2
+
+	/*
 	 * Clear most capability roots.
 	 *
-	 * - mtcc (aka mtvecc, mtvec) has been set by the loader_entry_point.
-	 * - mtdc is going to be set below.
-	 * - mscratchc holds a copy of mtdc, the RW (G+SL) root, which we briefly
-	 *   want again, so take it while writing zero
+	 * - mtcc (aka mtvecc, mtvec) has just been set, above.
+	 * - mtdc has just been set, above.
+	 * - mscratchc holds a copy of the initial mtdc, the RW (G+SL) root, which
+	 *   we briefly want again, so take it while writing zero
 	 * - mepcc is safe to zero
 	 */
 	zeroOne			a0
@@ -293,17 +303,6 @@
 	clc				ca0, SchedulerEntryInfo_offset_threads(csp)
 
 	/*
-	 * Move the stack pointer up over the return from the C++ loader.  This
-	 * will be zeroed by the switcher.  The stack now contains only the thread
-	 * handles.  This stack will be used for the scheduler after this call, so
-	 * accidentally leaking that doesn't matter.
-	 */
-	cincoffset		csp, csp, SchedulerEntryInfo_size
-
-	// Clear s1, so its old contents are't spilled on the stack
-	zeroOne         s1
-
-	/*
 	 * Call the scheduler initialisation function (via the switcher).  We have
 	 * verified (over in boot.cc) that this function takes exactly one argument,
 	 * meaning that we don't have to worry about the contents of a1 from above.
@@ -311,18 +310,48 @@
 	cjalr			cs0
 
 	/*
-	 * Done scheduler setup.  Now prepare to be the idle thread.
+	 * Done scheduler setup.  Prepare the current thread's stack for use by the
+	 * scheduler's exception_entry function and install the appropriate caps to
+	 * the switcher.
 	 *
+	 * Begin by loading everything we will need into registers...
+	 */
+	clc				cs0, \
+	  SchedulerEntryInfo_offset_schedulerExceptionEntryPCC(csp)
+	clc				cs1, \
+	  SchedulerEntryInfo_offset_switcherSchedulerExceptionEntryPCC(csp)
+	clc				ca0, \
+	  SchedulerEntryInfo_offset_switcherSchedulerExceptionEntryCSP(csp)
+
+	/*
+	 * Now zero the entire stack up to the hazard pointer storage area we
+	 * created at the top.  The switcher will have zeroed that for us, too.
+	 * Conveniently, that's also where we want to set the stack capability's
+	 * cursor before we install it to the switcher.
+	 *
+	 * We don't bother setting bounds on csp to exclude the hazard area, because
+	 * both spans are accessible to the scheduler if it wishes.
+	 */
+	cgettop			a1, csp
+	addi			a1, a1, -ThreadHeapHazards_size
+.Lzero_stack:
+	csc				cnull, 0(csp)
+	cincoffset		csp, csp, 8
+	bltu			sp, a1, .Lzero_stack
+
+	// Install this stack as the switcher's scheduler exception_entry CSP
+	csc				csp, 0(ca0)
+
+	// Install the scheduler's exception_entry PCC into the switcher
+	csc				cs0, 0(cs1)
+
+	/*
 	 * Drop our reference to the stack, as it is now exclusively property of the
 	 * scheduler, having been installed over in switcher/entry.S's
-	 * switcher_scheduler_entry_csp.  Zero some additional registers for defence in depth:
-	 * 
-	 *  - s0 contains the switcher pcc.
-	 *  - a0 and a1 may contain return values from the switcher or scheduler
-	 *    (should not be capabilities).
-	 *  - All temporary registers or other argument registers are zeroed by the switcher.
+	 * switcher_scheduler_entry_csp.  Zero some additional registers for defence
+	 * in depth.
 	 */
-	zeroRegisters  sp, s0, a0, a1
+	zeroRegisters  ra, sp, s0, s1, a0, a1
 
 	// Enable external and timer interrupts.
 	li				t1, (MIE_MEIE | MIE_MTIE)
