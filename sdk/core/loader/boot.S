@@ -50,6 +50,22 @@
 .Lstart:
 
 	/*
+	 * There's very little we need to do in the persistent code section before
+	 * jumping to the loader entry point.
+	 */
+
+1:
+	auipcc			ca0, %cheriot_compartment_hi(.Lstart_ephemeral)
+	cincoffset		ca0, ca0, %cheriot_compartment_lo_i(1b)
+	cjr				ca0
+
+.size .Lstart, . - .Lstart
+
+    .section .text, "ax", @progbits
+    .p2align 1
+    .type .Lstart_ephemeral,@function
+.Lstart_ephemeral:
+	/*
 	 * Any code between here and the call into the scheduler entry point (as
 	 * returned by the loader), including the loader itself, has access to the
 	 * root capabilities.
@@ -76,7 +92,9 @@
 	 *
 	 * This #include is expected to generate instructions, but of course other
 	 * fancy stunts are possible (such as defining .subsections of .loader_start
-	 * for new symbols).
+	 * for new symbols).  Barring such other stunts, these instructions are
+	 * generated into the *ephemeral* part of the loader code (and will be
+	 * erased after the loader has run).
 	 *
 	 * At this point, the following register allocations are in place and are
 	 * expected to be preserved by any code emitted by this #include:
@@ -259,10 +277,40 @@
 	cspecialw		mepcc, ca0
 	cspecialrw		ca0, mscratchc, ca0
 
-	// Zero the entire heap
+	/*
+	 * Prepare to zero the entire heap.  Get a capability to it in a0 and its
+	 * maximum address in a1.
+	 */
 	la_abs			a1, __export_mem_heap
 	csetaddr		ca0, ca0, a1
 	la_abs			a1, __export_mem_heap_end
+
+	/*
+	 * That's about everything we can do before zeroing the heap, and that means
+	 * erasing the span of memory holding the instructions we're running now!
+	 * So go jump back to the persistent region.
+	 */
+
+1:
+	auipcc			ca2, %cheriot_compartment_hi(.Lstart_after_loader)
+	cincoffset		ca2, ca2, %cheriot_compartment_lo_i(1b)
+	cjr				ca2
+
+    .section .loader_start, "ax", @progbits
+    .p2align 1
+    .type .Lstart_after_loader,@function
+.Lstart_after_loader:
+	/*
+	 * Atlas:
+	 *   sp: capability to bootStack, presently pointing at a SchedulerEntryInfo
+	 *       structure as populated by the loader.
+	 *
+	 *   a0: RW capability spanning (at least) the heap, with address at the
+	 *       smallest heap address
+	 *
+	 *   a1: largest heap address
+	 */
+
 .Lzero_heap:
 	csc				c0, 0(ca0)
 	cincoffset		ca0, ca0, 8
@@ -369,7 +417,7 @@
 	wfi
 	j				.Lidle_loop
 
-.size start, . - start
+.size start_after_loader, . - start_after_loader
 
 	/*
 	 * A simple "return" instruction which we install as an ersatz scheduler
