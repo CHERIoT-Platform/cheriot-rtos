@@ -31,6 +31,10 @@ namespace
 	static_assert(sizeof(ThreadLoaderInfo) % 16 == 0);
 	static_assert(sizeof(SchedulerEntryInfo) % 16 == 0);
 
+	/*
+	 * Two hazard pointers per thread.  More makes free slow, fewer is harder to
+	 * use.
+	 */
 	static constexpr size_t HazardPointersPerThread = 2;
 
 } // namespace
