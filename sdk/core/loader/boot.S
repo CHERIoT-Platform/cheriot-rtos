@@ -234,6 +234,19 @@
 	cspecialw		mtcc, ca2
 
 	/*
+	 * Install an ersatz "scheduler's exception_entry" PCC that's pointing at a
+	 * `cret` instruction (below), which will cause any path through the
+	 * switcher's `.Lexception_scheduler_call` to simply resume running the
+	 * thread that was just taken off core.
+	 */
+1:
+	auipcc			ca0, %cheriot_compartment_hi(.Lcret)
+	cincoffset		ca0, ca0, %cheriot_compartment_lo_i(1b)
+	clc				ca1, \
+	  SchedulerEntryInfo_offset_switcherSchedulerExceptionEntryPCC(csp)
+	csc				ca0, 0(ca1)
+
+	/*
 	 * Clear most capability roots.
 	 *
 	 * - mtcc (aka mtvecc, mtvec) has just been set, above.
@@ -320,7 +333,10 @@
 	// Install this stack as the switcher's scheduler exception_entry CSP
 	csc				csp, 0(ca0)
 
-	// Install the scheduler's exception_entry PCC into the switcher
+	/*
+	 * Install the scheduler's exception_entry PCC into the switcher.  This
+	 * supplants the ersatz capability to `.Lcret` that we installed earlier.
+	 */
 	csc				cs0, 0(cs1)
 
 	/*
@@ -354,6 +370,21 @@
 	j				.Lidle_loop
 
 .size start, . - start
+
+	/*
+	 * A simple "return" instruction which we install as an ersatz scheduler
+	 * exception_entry function while we are running initializers.  That way, if
+	 * initializers `ecall` (or otherwise trap in a way that would enter the
+	 * scheduler), the scheduler is not invoked and the thread simply resumes.
+	 *
+	 * This is somewhat kind and somewhat defense in depth, since the primary
+	 * concern is that the scheduler's exception_entry function might gain
+	 * access to on-stack state left by the loader and which has not yet been
+	 * cleared, but, if we get here, we also haven't installed a copy of our
+	 * stack pointer into the switcher yet.
+	 */
+.Lcret:
+	cret
 
 	.section .loader_trusted_stack, "a", @progbits
 	.p2align 3
