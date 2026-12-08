@@ -150,7 +150,7 @@
 	// ca4 still has the RW memory root; nothing to change
 
 	// Reserve 16 bytes at the top of the stack to later hold the hazard pointer slot
-	cincoffset		csp, csp, -16
+	cincoffset		csp, csp, -ThreadHeapHazards_size
 
 	/*
 	 * The first argument (ca0) is a SchedEntryInfo out parameter.  Make space
@@ -215,9 +215,9 @@
 	 * exists, to avoid a branch in the switcher.
 	 */
 	cgettop			a2, csp
-	addi			a2, a2, -16
+	addi			a2, a2, -ThreadHeapHazards_size
 	csetaddr		ca2, csp, a2
-	csetbounds		ca2, ca2, 16
+	csetbounds		ca2, ca2, ThreadHeapHazards_size
 	csc				ca2, TrustedStack_offset_hazardPointers(ca3)
 
 	/*

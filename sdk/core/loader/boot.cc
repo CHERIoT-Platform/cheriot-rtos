@@ -938,10 +938,7 @@ namespace
 	 */
 	void boot_threads_create(const ImgHdr &image, ThreadLoaderInfo *threadInfo)
 	{
-		// Two hazard pointers per thread.  More makes free slow, fewer is hard
-		// to use.
-		static constexpr size_t HazardPointersPerThread = 2;
-		Capability<void *>      hazardPointers =
+		Capability<void *> hazardPointers =
 		  build<void *,
 		        Root::Type::RWGlobal,
 		        PermissionSet{Permission::Store,
