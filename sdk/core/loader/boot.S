@@ -177,6 +177,8 @@
 
 .Lstart_ephemeral_after_loader:
 
+	zeroOne			gp
+
 	/*
 	 * Prepare a trusted stack for the idle thread.  This structure is almost
 	 * entirely present to simplify the scheduler.  Unlike other trusted stacks
