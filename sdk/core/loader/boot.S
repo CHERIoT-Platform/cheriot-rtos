@@ -50,6 +50,22 @@
 .Lstart:
 
 	/*
+	 * There's very little we need to do in the persistent code section before
+	 * jumping to the loader entry point.
+	 */
+
+1:
+	auipcc			ca0, %cheriot_compartment_hi(.Lstart_ephemeral)
+	cincoffset		ca0, ca0, %cheriot_compartment_lo_i(1b)
+	cjr				ca0
+
+.size .Lstart, . - .Lstart
+
+    .section .text, "ax", @progbits
+    .p2align 1
+    .type .Lstart_ephemeral,@function
+.Lstart_ephemeral:
+	/*
 	 * Any code between here and the call into the scheduler entry point (as
 	 * returned by the loader), including the loader itself, has access to the
 	 * root capabilities.
@@ -76,7 +92,9 @@
 	 *
 	 * This #include is expected to generate instructions, but of course other
 	 * fancy stunts are possible (such as defining .subsections of .loader_start
-	 * for new symbols).
+	 * for new symbols).  Barring such other stunts, these instructions are
+	 * generated into the *ephemeral* part of the loader code (and will be
+	 * erased after the loader has run).
 	 *
 	 * At this point, the following register allocations are in place and are
 	 * expected to be preserved by any code emitted by this #include:
@@ -149,8 +167,11 @@
 
 	// ca4 still has the RW memory root; nothing to change
 
-	// Reserve 16 bytes at the top of the stack to later hold the hazard pointer slot
-	cincoffset		csp, csp, -16
+	/*
+	 * Reserve 16 bytes at the top of the stack to later hold the hazard pointer
+	 * slot
+	 */
+	cincoffset		csp, csp, -ThreadHeapHazards_size
 
 	/*
 	 * The first argument (ca0) is a SchedEntryInfo out parameter.  Make space
@@ -175,12 +196,26 @@
 	// Call to loader_entry_point.
 	cjalr			cra
 
+.Lstart_ephemeral_after_loader:
+	/*
+	 * Atlas:
+	 *   mepcc, mtcc, mtdc, mscratch: still holding primordial roots
+	 *   pcc, ra: here, with ASR and full-address-space bounds
+	 *   sp: capability to bootStack, presently pointing at a SchedulerEntryInfo
+	 *       structure as populated by the loader
+	 *   gp, tp, t0, t1, t2, s0, s1, a0, a1, a2, a3, a4, a5: dead, but may not
+	 *       be safe to expose.  We will reuse these but gradually zero out the
+	 *       ones we aren't using as we finish making our way to being the idle
+	 *       thread.
+	 */
+
+	zeroOne			gp
+	// Atlas update: gp: zero
+
 	/*
 	 * Prepare a trusted stack for the idle thread.  This structure is almost
 	 * entirely present to simplify the scheduler.  Unlike other trusted stacks
 	 * in the system, it does not make reference to a compartment export table.
-	 *
-	 * This clobbers mtdc's initial value of the RW root.
 	 */
 	la_abs			a3, bootTStack
 	li				a1, BOOT_TSTACK_SIZE
@@ -190,7 +225,7 @@
 	/*
 	 * Fib to the switcher that we've been created by the loader and so have an
 	 * active 0-th TrustedStackFrame.  This matters only for invoking the
-	 * initializers below and keeps the switcher from taking a cross-return out
+	 * initialisers below and keeps the switcher from taking a cross-return out
 	 * of the 0th frame as a thread exit.
 	 */
 	li				a1, TrustedStack_size
@@ -204,59 +239,141 @@
 	csh				a1, (TrustedStack_offset_frames + \
 					      TrustedStackFrame_offset_cpuFeatures)(ca3)
 
-	cspecialw		mtdc, ca3
-	// Initialise the stack high-water mark registers
+	/*
+	 * Initialise the stack high-water mark registers as if we have used the
+	 * entirety of the loader stack.  The first cross-call (into an initialiser
+	 * or the scheduler's initialization hook) will zero up to csp's address at
+	 * time of call.
+	 */
 	cgetbase		a1, csp
 	csrw			CSR_MSHWMB, a1
 	csrw			CSR_MSHWM, a1
+
 	/*
 	 * Set up dummy hazard-pointer space in this trusted stack frame.
 	 * The switcher wants to zero this on call and return, so make sure that it
 	 * exists, to avoid a branch in the switcher.
 	 */
 	cgettop			a2, csp
-	addi			a2, a2, -16
+	addi			a2, a2, -ThreadHeapHazards_size
 	csetaddr		ca2, csp, a2
-	csetbounds		ca2, ca2, 16
+	csetbounds		ca2, ca2, ThreadHeapHazards_size
 	csc				ca2, TrustedStack_offset_hazardPointers(ca3)
+
+	/*
+	 * At this point, we look enough like a RTOS thread that we're justified in
+	 * installing ourselves to mtdc and the switcher exception vector to mtcc.
+	 *
+	 * This clobbers mtdc's initial value (the RW root) and mtcc's initial value
+	 * (a RX root).
+	 */
+	cspecialw		mtdc, ca3
+	clc				ca2, \
+	  SchedulerEntryInfo_offset_switcherExceptionEntryPCC(csp)
+	cspecialw		mtcc, ca2
+
+	/*
+	 * Install an ersatz "scheduler's exception_entry" PCC that's pointing at a
+	 * `cret` instruction (below), which will cause any path through the
+	 * switcher's `.Lexception_scheduler_call` to simply resume running the
+	 * thread that was just taken off core.
+	 */
+1:
+	auipcc			ca0, %cheriot_compartment_hi(.Lcret)
+	cincoffset		ca0, ca0, %cheriot_compartment_lo_i(1b)
+	clc				ca1, \
+	  SchedulerEntryInfo_offset_switcherSchedulerExceptionEntryPCC(csp)
+	csc				ca0, 0(ca1)
 
 	/*
 	 * Clear most capability roots.
 	 *
-	 * - mtcc (aka mtvecc, mtvec) has been set by the loader_entry_point.
-	 * - mtdc is going to be set below.
-	 * - mscratchc holds a copy of mtdc, the RW (G+SL) root, which we briefly
-	 *   want again, so take it while writing zero
+	 * - mtcc (aka mtvecc, mtvec) has just been set, above.
+	 * - mtdc has just been set, above.
+	 * - mscratchc holds a copy of the initial mtdc, the RW (G+SL) root, which
+	 *   we briefly want again, so take it while writing zero
 	 * - mepcc is safe to zero
 	 */
 	zeroOne			a0
 	cspecialw		mepcc, ca0
 	cspecialrw		ca0, mscratchc, ca0
 
-	// Zero the entire heap
+	/*
+	 * Prepare to zero the entire heap.  Get a capability to it in a0 and its
+	 * maximum address in a1.
+	 */
 	la_abs			a1, __export_mem_heap
 	csetaddr		ca0, ca0, a1
 	la_abs			a1, __export_mem_heap_end
+
+	/*
+	 * That's about everything we can do before zeroing the heap, and that means
+	 * erasing the span of memory holding the instructions we're running now!
+	 * So go jump back to the persistent region.
+	 */
+
+1:
+	auipcc			ca2, %cheriot_compartment_hi(.Lstart_after_loader)
+	cincoffset		ca2, ca2, %cheriot_compartment_lo_i(1b)
+	cjr				ca2
+
+    .section .loader_start, "ax", @progbits
+    .p2align 1
+    .type .Lstart_after_loader,@function
+.Lstart_after_loader:
+	/*
+	 * Atlas:
+	 *
+	 *   mepcc, mscratch: zero
+	 *
+	 *   mtcc: switcher entry vector
+	 *
+	 *   mtdc: idle thread trusted stack pointer
+	 *
+	 *   pcc, ra: here, with ASR and full-address-space bounds
+	 *
+	 *   sp: capability to bootStack, presently pointing at a SchedulerEntryInfo
+	 *       structure as populated by the loader.
+	 *
+	 *   gp: zero
+	 *
+	 *   a0: RW capability spanning (at least) the heap, with address at the
+	 *       smallest heap address
+	 *
+	 *   a1: largest heap address
+	 *
+	 *   tp, t0, t1, t2, s0, s1, a2, a3, a4, a5: dead, may not be safe to expose
+	 */
+
 .Lzero_heap:
 	csc				c0, 0(ca0)
 	cincoffset		ca0, ca0, 8
 	bltu			a0, a1, .Lzero_heap
 
-
-	// Get the array of initialisers and the switcher PCC
+	/*
+	 * Get the array of initialisers and the switcher PCC into
+	 * switcher-preserved ("callee-save") psABI registers; these will be
+	 * invariant while looping over initialisers.
+	 */
 	clc				cs0, SchedulerEntryInfo_offset_switcherPCC(csp)
 	clc				cs1, SchedulerEntryInfo_offset_initialiserList(csp)
 	// Loop prelude
 .Lnext_initialiser:
 	// Get the end of the initialiser list
 	cgettop			t1, cs1
-	// Loop exit 
+	// Loop exit
 	bge				s1, t1, .Ldone_initialisers
 
 	// Loop body
 	// Load the sealed capability for the entry point
 	clc				ct1, 0(cs1)
-	// Call the switcher
+	/*
+	 * Call the switcher.  We have verified (over in boot.cc) that initialisers
+	 * take zero arguments, and so this call is going to zero all argument
+	 * registers (a0 through a5) before entry to the untrusted function.  The
+	 * switcher always returns to us with a2 through a5 (the argument and not
+	 * also return registers) zeroed.
+	 */
 	cjalr			cs0
 	// Increment the array pointer
 	cincoffset		cs1, cs1, 8
@@ -273,32 +390,79 @@
 	clc				ca0, SchedulerEntryInfo_offset_threads(csp)
 
 	/*
-	 * Move the stack pointer up over the return from the C++ loader.  This
-	 * will be zeroed by the switcher.  The stack now contains only the thread
-	 * handles.  This stack will be used for the scheduler after this call, so
-	 * accidentally leaking that doesn't matter.
+	 * Call the scheduler initialisation function (via the switcher).  We have
+	 * verified (over in boot.cc) that this function takes exactly one argument,
+	 * meaning that we don't have to worry about the contents of a1 from above.
 	 */
-	cincoffset		csp, csp, SchedulerEntryInfo_size
-
-	// Clear s1, so its old contents are't spilled on the stack
-	zeroOne         s1
-
-	// Call the scheduler initialisation function.
 	cjalr			cs0
+	/*
+	 * Atlas:
+	 *
+	 *   mepcc, mscratch: zero
+	 *
+	 *   mtcc: switcher entry vector
+	 *
+	 *   mtdc: idle thread trusted stack pointer
+	 *
+	 *   pcc, ra: here, with ASR and full-address-space bounds
+	 *
+	 *   sp: capability to bootStack, presently pointing at a SchedulerEntryInfo
+	 *       structure as populated by the loader.  Everything below that is
+	 *       zeroed from the switcher return path.
+	 *
+	 *   gp: zero (from above, spilled and restored by switcher)
+	 *
+	 *   tp, t0, t1, t2, a2, a3, a4, a5: zero (from switcher return path)
+	 *
+	 *   s0, s1, a0, a1: dead
+	 */
 
 	/*
-	 * Done scheduler setup.  Now prepare to be the idle thread.
+	 * Done scheduler setup.  Prepare the current thread's stack for use by the
+	 * scheduler's exception_entry function and install the appropriate caps to
+	 * the switcher.
 	 *
+	 * Begin by loading everything we will need into registers...
+	 */
+	clc				cs0, \
+	  SchedulerEntryInfo_offset_schedulerExceptionEntryPCC(csp)
+	clc				cs1, \
+	  SchedulerEntryInfo_offset_switcherSchedulerExceptionEntryPCC(csp)
+	clc				ca0, \
+	  SchedulerEntryInfo_offset_switcherSchedulerExceptionEntryCSP(csp)
+
+	/*
+	 * Now zero the entire stack up to the hazard pointer storage area we
+	 * created at the top.  The switcher will have zeroed that for us, too.
+	 * Conveniently, that's also where we want to set the stack capability's
+	 * cursor before we install it to the switcher.
+	 *
+	 * We don't bother setting bounds on csp to exclude the hazard area, because
+	 * both spans are accessible to the scheduler if it wishes.
+	 */
+	cgettop			a1, csp
+	addi			a1, a1, -ThreadHeapHazards_size
+.Lzero_stack:
+	csc				cnull, 0(csp)
+	cincoffset		csp, csp, 8
+	bltu			sp, a1, .Lzero_stack
+
+	// Install this stack as the switcher's scheduler exception_entry CSP
+	csc				csp, 0(ca0)
+
+	/*
+	 * Install the scheduler's exception_entry PCC into the switcher.  This
+	 * supplants the ersatz capability to `.Lcret` that we installed earlier.
+	 */
+	csc				cs0, 0(cs1)
+
+	/*
 	 * Drop our reference to the stack, as it is now exclusively property of the
 	 * scheduler, having been installed over in switcher/entry.S's
-	 * switcher_scheduler_entry_csp.  Zero some additional registers for defence in depth:
-	 * 
-	 *  - s0 contains the switcher pcc.
-	 *  - a0 and a1 may contain return values from the switcher or scheduler
-	 *    (should not be capabilities).
-	 *  - All temporary registers or other argument registers are zeroed by the switcher.
+	 * switcher_scheduler_entry_csp.  Zero some additional registers for defence
+	 * in depth.
 	 */
-	zeroRegisters  sp, s0, a0, a1
+	zeroRegisters  ra, sp, s0, s1, a0, a1
 
 	// Enable external and timer interrupts.
 	li				t1, (MIE_MEIE | MIE_MTIE)
@@ -322,7 +486,22 @@
 	wfi
 	j				.Lidle_loop
 
-.size start, . - start
+.size start_after_loader, . - start_after_loader
+
+	/*
+	 * A simple "return" instruction which we install as an ersatz scheduler
+	 * exception_entry function while we are running initialisers.  That way, if
+	 * initialisers `ecall` (or otherwise trap in a way that would enter the
+	 * scheduler), the scheduler is not invoked and the thread simply resumes.
+	 *
+	 * This is somewhat kind and somewhat defense in depth, since the primary
+	 * concern is that the scheduler's exception_entry function might gain
+	 * access to on-stack state left by the loader and which has not yet been
+	 * cleared, but, if we get here, we also haven't installed a copy of our
+	 * stack pointer into the switcher yet.
+	 */
+.Lcret:
+	cret
 
 	.section .loader_trusted_stack, "a", @progbits
 	.p2align 3
