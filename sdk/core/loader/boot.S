@@ -197,8 +197,20 @@
 	cjalr			cra
 
 .Lstart_ephemeral_after_loader:
+	/*
+	 * Atlas:
+	 *   mepcc, mtcc, mtdc, mscratch: still holding primordial roots
+	 *   pcc, ra: here, with ASR and full-address-space bounds
+	 *   sp: capability to bootStack, presently pointing at a SchedulerEntryInfo
+	 *       structure as populated by the loader
+	 *   gp, tp, t0, t1, t2, s0, s1, a0, a1, a2, a3, a4, a5: dead, but may not
+	 *       be safe to expose.  We will reuse these but gradually zero out the
+	 *       ones we aren't using as we finish making our way to being the idle
+	 *       thread.
+	 */
 
 	zeroOne			gp
+	// Atlas update: gp: zero
 
 	/*
 	 * Prepare a trusted stack for the idle thread.  This structure is almost
@@ -311,13 +323,26 @@
 .Lstart_after_loader:
 	/*
 	 * Atlas:
+	 *
+	 *   mepcc, mscratch: zero
+	 *
+	 *   mtcc: switcher entry vector
+	 *
+	 *   mtdc: idle thread trusted stack pointer
+	 *
+	 *   pcc, ra: here, with ASR and full-address-space bounds
+	 *
 	 *   sp: capability to bootStack, presently pointing at a SchedulerEntryInfo
 	 *       structure as populated by the loader.
+	 *
+	 *   gp: zero
 	 *
 	 *   a0: RW capability spanning (at least) the heap, with address at the
 	 *       smallest heap address
 	 *
 	 *   a1: largest heap address
+	 *
+	 *   tp, t0, t1, t2, s0, s1, a2, a3, a4, a5: dead, may not be safe to expose
 	 */
 
 .Lzero_heap:
@@ -370,6 +395,27 @@
 	 * meaning that we don't have to worry about the contents of a1 from above.
 	 */
 	cjalr			cs0
+	/*
+	 * Atlas:
+	 *
+	 *   mepcc, mscratch: zero
+	 *
+	 *   mtcc: switcher entry vector
+	 *
+	 *   mtdc: idle thread trusted stack pointer
+	 *
+	 *   pcc, ra: here, with ASR and full-address-space bounds
+	 *
+	 *   sp: capability to bootStack, presently pointing at a SchedulerEntryInfo
+	 *       structure as populated by the loader.  Everything below that is
+	 *       zeroed from the switcher return path.
+	 *
+	 *   gp: zero (from above, spilled and restored by switcher)
+	 *
+	 *   tp, t0, t1, t2, a2, a3, a4, a5: zero (from switcher return path)
+	 *
+	 *   s0, s1, a0, a1: dead
+	 */
 
 	/*
 	 * Done scheduler setup.  Prepare the current thread's stack for use by the
