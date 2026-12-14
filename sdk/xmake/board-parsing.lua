@@ -180,9 +180,9 @@ local function load_board_file(boardDir, boardFile, mixinString, boardPathSubsti
 		return base
 	end
 
-	for mixinName in mixinString:gmatch("([^,]*),?") do
+	for name in mixinString:gmatch("([^,]*),?") do
 
-		mixinName = mixinName:gsub("${(%w)}", boardPathSubstitutes)
+		mixinName = name:gsub("${(%w)}", boardPathSubstitutes)
 
 		-- Initially, look in the project directory if it isn't absolute after substitutions
 		local mixinDir, mixinFile = board_file_for_name(mixinName, os.projectdir())
