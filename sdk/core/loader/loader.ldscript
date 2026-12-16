@@ -19,6 +19,7 @@ SECTIONS
 .code_ephemeral : CAPALIGN
 {
     HIDDEN(.code_ephemeral_start = .);
+    KEEP(*/boot.S.o(.text .text.*));
     KEEP(*/boot.cc.o(.text .text.* .rodata SORT_BY_ALIGNMENT(.rodata.*)));
 }
 HIDDEN(.code_ephemeral_size = SIZEOF(.code_ephemeral));
