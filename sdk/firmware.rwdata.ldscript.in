@@ -136,6 +136,7 @@ __cap_relocs :
     SHORT(SIZEOF(.scheduler_globals) / 4);
     ## .importTable:
     LONG(.scheduler_import_start);
+    ASSERT((.scheduler_import_end - .scheduler_import_start) < 0x10000, "Scheduler import table is too large");
     SHORT(.scheduler_import_end - .scheduler_import_start);
     ## .exportTable:
     LONG(.scheduler_export_table);
@@ -155,6 +156,7 @@ __cap_relocs :
     SHORT(SIZEOF(.allocator_globals) / 4);
     ## .importTable:
     LONG(.allocator_import_start);
+    ASSERT((.allocator_import_end - .allocator_import_start) < 0x10000, "Allocator import table is too large");
     SHORT(.allocator_import_end - .allocator_import_start);
     ## .exportTable:
     LONG(.allocator_export_table);
@@ -174,6 +176,7 @@ __cap_relocs :
     SHORT(0);
     ## .import_table:
     LONG(.token_library_import_start);
+    ASSERT((.token_library_import_end - .token_library_import_start) < 0x10000, "Token library import table is too large");
     SHORT(.token_library_import_end - .token_library_import_start);
     ## .export_table:
     LONG(.token_library_export_table);
