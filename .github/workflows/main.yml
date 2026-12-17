@@ -203,7 +203,7 @@ jobs:
       # file, but that can be a later PR.
       uses: lycheeverse/lychee-action@v2
       with:
-        args: --exclude-path sdk/third_party --exclude files.html --exclude pages.html .
+        args: --exclude-path sdk/third_party --exclude files.html --exclude pages.html --max-retries 10 --host-concurrency 1 .
         fail: true
 
 
