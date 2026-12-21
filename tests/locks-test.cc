@@ -40,10 +40,12 @@ namespace
 			     "flag concurrently modified while lock is held!");
 		}
 		sleep(1);
+		int sleeps = 0;
 		while (!modified)
 		{
 			debug_log("Other thread not finished, yielding");
 			sleep(1);
+			TEST(sleeps++ < 100, "Gave up after too many sleeps");
 		}
 	}
 
@@ -132,10 +134,12 @@ namespace
 			     "Lock acquisition should not succeed!");
 			counter++;
 		});
+		int sleeps = 0;
 		do
 		{
 			debug_log("Other thread not finished, yielding");
 			sleep(1);
+			TEST(sleeps++ < 100, "Gave up after too many sleeps");
 		} while (counter.load() == 0);
 		flagLock.unlock();
 
@@ -231,10 +235,12 @@ namespace
 		});
 
 		sleep(1);
+		int sleeps = 0;
 		while (!modified)
 		{
 			debug_log("Other thread not finished, yielding");
 			sleep(1);
+			TEST(sleeps++ < 100, "Gave up after too many sleeps");
 		}
 	}
 

@@ -76,7 +76,7 @@ int test_thread_pool()
 	while (counter < 2)
 	{
 		TEST(sleep(1) >= 0, "Failed to sleep");
-		TEST(sleeps < 100, "Gave up after too many sleeps");
+		TEST(sleeps++ < 100, "Gave up after too many sleeps");
 	}
 	debug_log("Yielded {} times for the thread pool to run our jobs", sleeps);
 	TEST(counter == 2, "Counter is {}, should be 2", counter);
