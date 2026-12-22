@@ -1188,6 +1188,7 @@ rule("cheriot.firmware.ldscript.conf")
 				"\n\t\t\".${compartment}_code_start\" = .;" ..
 				"\n\t\t\"${obj}\"(\".compartment_import_table\");" ..
 				"\n\t\t\".${compartment}_imports_end\" = .;" ..
+				"\n\t\tASSERT((\".${compartment}_imports_end\" - \".${compartment}_code_start\") < 0x10000, \"${compartment}'s import table is too large\");" ..
 				"\n\t\t\"${obj}\"(.text);" ..
 				"\n\t\t\"${obj}\"(.init_array);" ..
 				"\n\t\t\"${obj}\"(.rodata);" ..
