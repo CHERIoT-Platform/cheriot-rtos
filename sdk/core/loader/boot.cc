@@ -741,70 +741,67 @@ namespace
 			return buildMMIO();
 		}
 
+		if (contains(
+		      sourceCompartment.sealedObjects, entry.address, entry.size()))
 		{
-			if (contains(
-			      sourceCompartment.sealedObjects, entry.address, entry.size()))
+			auto sealingType =
+			  build<uint32_t,
+			        Root::Type::RWGlobal,
+			        PermissionSet{Permission::Load, Permission::Store}>(
+			    entry.address);
+			// TODO: This currently places a restriction that data memory
+			// can't be in the low 64 KiB of the address space.  That may be
+			// too restrictive. If we haven't visited this sealed object
+			// yet, then we should update its first word to point to the
+			// sealing type.
+			if (*sealingType > std::numeric_limits<
+			                     decltype(ExportEntry::functionStart)>::max())
 			{
-				auto sealingType =
-				  build<uint32_t,
-				        Root::Type::RWGlobal,
-				        PermissionSet{Permission::Load, Permission::Store}>(
-				    entry.address);
-				// TODO: This currently places a restriction that data memory
-				// can't be in the low 64 KiB of the address space.  That may be
-				// too restrictive. If we haven't visited this sealed object
-				// yet, then we should update its first word to point to the
-				// sealing type.
-				if (*sealingType >
-				    std::numeric_limits<
-				      decltype(ExportEntry::functionStart)>::max())
-				{
-					auto typeAddress = *sealingType;
-					auto findExport  = [&](auto &compartment) {
-						if (contains<ExportEntry>(compartment.exportTable,
-						                          typeAddress))
-						{
-							auto exportEntry = build<ExportEntry>(
-							  compartment.exportTable, typeAddress);
-							Debug::Invariant(
-							  exportEntry->is_sealing_type(),
-							  "Sealed object points to invalid sealing type");
-							*sealingType = exportEntry->functionStart;
-							return true;
-						}
-						return false;
-					};
-					bool found = findExport(image.allocator());
-					found |= findExport(image.scheduler());
-					for (auto &compartment : image.compartments())
+				auto typeAddress = *sealingType;
+				auto findExport  = [&](auto &compartment) {
+					if (contains<ExportEntry>(compartment.exportTable,
+					                          typeAddress))
 					{
-						if (found)
-						{
-							break;
-						}
-						found = findExport(compartment);
+						auto exportEntry = build<ExportEntry>(
+						  compartment.exportTable, typeAddress);
+						Debug::Invariant(
+						  exportEntry->is_sealing_type(),
+						  "Sealed object points to invalid sealing type");
+						*sealingType = exportEntry->functionStart;
+						return true;
 					}
-					Debug::Invariant(*sealingType != typeAddress,
-					                 "Invalid sealed object {}",
-					                 typeAddress);
+					return false;
+				};
+				bool found = findExport(image.allocator());
+				found |= findExport(image.scheduler());
+				for (auto &compartment : image.compartments())
+				{
+					if (found)
+					{
+						break;
+					}
+					found = findExport(compartment);
 				}
-				Debug::Invariant(
-				  (entry.address & 0x7) == 0,
-				  "Sealed objects must be 8-byte aligned, address {} is not",
-				  entry.address);
-				// Seal with the static token sealing key
-				Capability object = build(entry.address, entry.size());
-				// The address of the sealed object is the start of the object,
-				// not the header
-				object.address() += sizeof(TokenObjectHeader);
-				// Set all user-defined permissions.  These may be explicitly
-				// reduced for imported objects in a later version.
-				object.address() += 7;
-				Capability sealedObject =
-				  object.seal(build<void, Root::Type::Seal>(StaticToken, 1));
-				Debug::log("Static sealed object: {}", sealedObject);
-				return sealedObject;
+				Debug::Invariant(*sealingType != typeAddress,
+				                 "Invalid sealed object {}",
+				                 typeAddress);
 			}
+			Debug::Invariant(
+			  (entry.address & 0x7) == 0,
+			  "Sealed objects must be 8-byte aligned, address {} is not",
+			  entry.address);
+			// Seal with the static token sealing key
+			Capability object = build(entry.address, entry.size());
+			// The address of the sealed object is the start of the object,
+			// not the header
+			object.address() += sizeof(TokenObjectHeader);
+			// Set all user-defined permissions.  These may be explicitly
+			// reduced for imported objects in a later version.
+			object.address() += 7;
+			Capability sealedObject =
+			  object.seal(build<void, Root::Type::Seal>(StaticToken, 1));
+			Debug::log("Static sealed object: {}", sealedObject);
+			return sealedObject;
 		}
 
 		for (auto &compartment : image.privilegedCompartments)
@@ -938,10 +935,7 @@ namespace
 	 */
 	void boot_threads_create(const ImgHdr &image, ThreadLoaderInfo *threadInfo)
 	{
-		// Two hazard pointers per thread.  More makes free slow, fewer is hard
-		// to use.
-		static constexpr size_t HazardPointersPerThread = 2;
-		Capability<void *>      hazardPointers =
+		Capability<void *> hazardPointers =
 		  build<void *,
 		        Root::Type::RWGlobal,
 		        PermissionSet{Permission::Store,
@@ -1477,12 +1471,15 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 		  find_export_entry_point(imgHdr, importEntries);
 	}
 
-	Debug::log("Creating boot threads\n");
-	Debug::log("Thread infos: {}", ret.threads);
+	Debug::log("Creating boot threads; infos at {}", ret.threads);
 	boot_threads_create(imgHdr, ret.threads);
+
 	// Provide the switcher with the capabilities for entering the scheduler.
 	void *schedulerCGP = build_cgp(imgHdr.scheduler());
-	auto  exceptionEntryOffset =
+	*build<void *>(imgHdr.switcher.code, imgHdr.switcher.scheduler_cgp()) =
+	  schedulerCGP;
+
+	auto exceptionEntryOffset =
 	  build<ExportEntry>(
 	    imgHdr.scheduler().exportTable,
 	    LA_ABS(
@@ -1498,26 +1495,21 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	schedExceptionEntry.address() += exceptionEntryOffset;
 	schedExceptionEntry =
 	  seal_entry(schedExceptionEntry, InterruptStatus::Disabled);
-	*build<void *>(imgHdr.switcher.code, imgHdr.switcher.scheduler_pcc()) =
-	  schedExceptionEntry;
-	*build<void *>(imgHdr.switcher.code, imgHdr.switcher.scheduler_cgp()) =
-	  schedulerCGP;
-	// The scheduler will inherit our stack once we're done with it
-	Capability<void> csp = ({
-		register void *cspRegister asm("csp");
-		asm("" : "=C"(cspRegister));
-		cspRegister;
-	});
-	// Reset the stack pointer to the top.
-	csp.address() = csp.base() + csp.length();
-	// csp is a local capability so must be written via a store-local cap.
-	*build<void *, Root::Type::RWStoreL>(imgHdr.switcher.code,
-	                                     imgHdr.switcher.scheduler_csp()) = csp;
-	Debug::log(
-	  "Scheduler exception entry configured:\nPCC: {}\nCGP: {}\nCSP: {}",
-	  schedExceptionEntry,
-	  schedulerCGP,
-	  csp);
+	ret.schedulerExceptionEntryPCC = schedExceptionEntry;
+
+	ret.switcherSchedulerExceptionEntryPCC =
+	  build<void *>(imgHdr.switcher.code, imgHdr.switcher.scheduler_pcc());
+
+	ret.switcherSchedulerExceptionEntryCSP =
+	  build<void *, Root::Type::RWStoreL>(imgHdr.switcher.code,
+	                                      imgHdr.switcher.scheduler_csp());
+
+	Debug::log("Scheduler exception entry information:\nPCC: {}\nCGP: "
+	           "{}\n&PCC: {}\n&CSP: {}",
+	           schedExceptionEntry,
+	           schedulerCGP,
+	           ret.switcherSchedulerExceptionEntryPCC,
+	           ret.switcherSchedulerExceptionEntryCSP);
 
 #ifdef SOFTWARE_REVOKER
 	// If we are using a software revoker then we need to provide it with some
@@ -1560,11 +1552,11 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 #endif
 
 	// Set up the exception entry point
-	auto exceptionEntry =
+	ret.switcherExceptionEntryPCC =
 	  build<void, Root::Type::Execute, SwitcherPccPermissions>(
 	    imgHdr.switcher.code, imgHdr.switcher.exception_entry());
-	asm volatile("cspecialw mtcc, %0" ::"C"(exceptionEntry.get()));
-	Debug::log("Set exception entry point to {}", exceptionEntry);
+	Debug::log("Switcher exception entry vector: {}",
+	           ret.switcherExceptionEntryPCC);
 
 	// Set the scheduler entry point to the scheduler_entry export.
 	// TODO: We should probably have a separate scheduler linker script that
@@ -1583,5 +1575,5 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 
 	ret.switcherPCC = switcherPCC;
 
-	Debug::log("Will return to scheduler entry point: {}", exportEntry);
+	Debug::log("Scheduler initialization entry vector: {}", exportEntry);
 }
