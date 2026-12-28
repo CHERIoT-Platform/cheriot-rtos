@@ -1117,7 +1117,7 @@ namespace
 		Debug::log("Populating cap relocs the insecure way {} + {}",
 		           capRelocsSection.start(),
 		           capRelocsSection.size());
-		for (auto &reloc : build_range<CapReloc, false>(capRelocsSection))
+		for (const auto &reloc : build_range<CapReloc, false>(capRelocsSection))
 		{
 			Debug::log(
 			  "Capreloc address: {}, base: {}", reloc.addr, reloc.base);

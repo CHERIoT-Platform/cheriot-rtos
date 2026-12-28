@@ -26,7 +26,7 @@ namespace loader
 		/**
 		 * Returns true if this is a function pointer, false otherwise.
 		 */
-		bool is_function()
+		[[nodiscard]] bool is_function() const
 		{
 			constexpr size_t FunctionBit = 0x80000000;
 			return flags & FunctionBit;
