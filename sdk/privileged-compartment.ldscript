@@ -14,7 +14,13 @@ SECTIONS
 		SHORT(DEFINED(compartment_error_handler) ? compartment_error_handler : 0xffff);
 		# The stackless compartment error handler, if it is defined.
 		SHORT(DEFINED(compartment_error_handler_stackless) ? compartment_error_handler_stackless : 0xffff);
-		# Array of compartment exports
+
+		# Allow privileged compartments to have manually coded exports at known
+		# offsets.  Preferrably, use consecutive "priority" labels and emit
+		# exactly one export entry into each section matched here.
+		*(SORT_BY_INIT_PRIORITY(.indexed_compartment_exports.*));
+
+		# Array of compartment exports (usually, from the compiler)
 		*(.compartment_exports .compartment_exports.*);
 	}
 	# Reserve space at the start for privileged compartments that need special sealing keys.
