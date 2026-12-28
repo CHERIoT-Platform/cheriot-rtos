@@ -1331,9 +1331,9 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	// Despite being exposed as a normal export, we still build the sentry by
 	// hand and, at the moment, ignore its IRQ disposition flags in favor of
 	// hardcoding the value here.
-	auto switcherEntry =
-	  build<ExportEntry>(imgHdr.switcher.exportTable.start() + 20,
-	                     imgHdr.switcher.exportTable.size());
+	auto switcherEntry = build<ExportEntry>(
+	  imgHdr.switcher.exportTable.start() + ExportTableHeaderSize,
+	  imgHdr.switcher.exportTable.size());
 	Debug::log("Switcher exports: {}", switcherEntry);
 	switcherPCC.address() = switcherPCC.base() + switcherEntry->functionStart;
 	Debug::log("Setting compartment switcher entry: {}", switcherPCC);
