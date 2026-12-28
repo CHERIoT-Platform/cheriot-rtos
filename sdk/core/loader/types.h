@@ -1044,7 +1044,7 @@ namespace loader
 	 *
 	 * This is followed by an array of `ExportEntry`.
 	 */
-	struct ExportTable
+	struct ExportTableHeader
 	{
 		/**
 		 * The compartment's $pcc.
