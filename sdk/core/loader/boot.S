@@ -277,10 +277,18 @@
 	 * `cret` instruction (below), which will cause any path through the
 	 * switcher's `.Lexception_scheduler_call` to simply resume running the
 	 * thread that was just taken off core.
+	 *
+	 * As a defense in depth, bound the pointer we use to just one instruction.
 	 */
 1:
 	auipcc			ca0, %cheriot_compartment_hi(.Lcret)
 	cincoffset		ca0, ca0, %cheriot_compartment_lo_i(1b)
+1:
+	auipcc			ca1, %cheriot_compartment_hi(.Lcret_end)
+	cincoffset		ca1, ca1, %cheriot_compartment_lo_i(1b)
+	sub				a1, a1, a0
+	csetbounds		ca0, ca0, a1
+
 	clc				ca1, \
 	  SchedulerEntryInfo_offset_switcherSchedulerExceptionEntryPCC(csp)
 	csc				ca0, 0(ca1)
@@ -310,11 +318,19 @@
 	 * That's about everything we can do before zeroing the heap, and that means
 	 * erasing the span of memory holding the instructions we're running now!
 	 * So go jump back to the persistent region.
+	 *
+	 * As a defense in depth, bound our code pointer to just that segment of
+	 * code.
 	 */
-
 1:
 	auipcc			ca2, %cheriot_compartment_hi(.Lstart_after_loader)
 	cincoffset		ca2, ca2, %cheriot_compartment_lo_i(1b)
+1:
+	auipcc			ca3, %cheriot_compartment_hi(.Lstart_after_loader_end)
+	cincoffset		ca3, ca3, %cheriot_compartment_lo_i(1b)
+	sub				a3, a3, a2
+	csetbounds		ca2, ca2, a3
+
 	cjr				ca2
 
     .section .loader_start, "ax", @progbits
@@ -330,7 +346,8 @@
 	 *
 	 *   mtdc: idle thread trusted stack pointer
 	 *
-	 *   pcc: here, with ASR and full-address-space bounds
+	 *   pcc: here, with ASR but bounds limited to from .Lstart_after_loader
+	 *        until .Lstart_after_loader_end
 	 *
 	 *   ra: dead
 	 *
@@ -489,7 +506,9 @@
 	wfi
 	j				.Lidle_loop
 
-.size start_after_loader, . - start_after_loader
+.size .Lstart_after_loader, . - .Lstart_after_loader
+
+.Lstart_after_loader_end:
 
 	/*
 	 * A simple "return" instruction which we install as an ersatz scheduler
@@ -505,6 +524,8 @@
 	 */
 .Lcret:
 	cret
+
+.Lcret_end:
 
 	.section .loader_trusted_stack, "a", @progbits
 	.p2align 3
