@@ -16,7 +16,7 @@ namespace
 		/// The sentry to the switcher
 		void *switcherPCC;
 		/// The export entry for the scheduler entry
-		void *schedulerExportEntry;
+		const void *schedulerExportEntry;
 		/// Start of initialiser list.
 		void *initialiserList;
 

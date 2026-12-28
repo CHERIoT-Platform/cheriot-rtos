@@ -253,6 +253,37 @@ namespace
 	}
 
 	/**
+	 * Build a capability to an export entry by index.  This is surely useful
+	 * only with privileged compartments using indexed exports.
+	 *
+	 * Set `IncludeHeader` true (the default) if there's need to keep the header
+	 * in bounds (say, this is being exported to the loaded application for use
+	 * as a cross-compartment call).
+	 */
+	template<bool IncludeTable = true>
+	auto build_indexed_export_entry(auto &&compartment, size_t index)
+	    requires(IsAddressRange<decltype(compartment.exportTable)>)
+	{
+		auto table = compartment.exportTable;
+
+		Capability<const ExportEntry, false> res;
+		auto                                 entryAddress =
+		  table.start() + ExportTableHeaderSize + index * sizeof(ExportEntry);
+
+		if constexpr (IncludeTable)
+		{
+			res = build<const ExportEntry>(table, entryAddress);
+		}
+		else
+		{
+			res = build<const ExportEntry>(entryAddress);
+		}
+
+		res.without_permissions(Permission::Store);
+		return res;
+	}
+
+	/**
 	 * Build the PCC for a compartment.  Permissions can be overridden for more
 	 * / less privilege compartments.
 	 */
@@ -1477,20 +1508,17 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	*build<void *>(imgHdr.switcher.code, imgHdr.switcher.scheduler_cgp()) =
 	  schedulerCGP;
 
-	auto exceptionEntryOffset =
-	  build<ExportEntry>(
-	    imgHdr.scheduler().exportTable,
-	    LA_ABS(
-#if __has_extension(cheri_sealed_pointers) &&                                  \
-  !defined(CHERIOT_NO_SEALED_POINTERS)
-	      __export_scheduler__Z15exception_entryU19__sealed_capabilityP19TrustedStackGenericILj0EEjjj
-#else
-	      __export_scheduler__Z15exception_entryP15TokenObjectTypejjj
-#endif
-	      ))
-	    ->functionStart;
+	/*
+	 * Find the scheduler's exception_entry function's export by index.  Extract
+	 * from it the functionStart offset and build the PCC ourselves, since this
+	 * is used within the implementation of the switcher and so, unlike other
+	 * compartment exported entry points, can't go via the switcher's usual
+	 * machinery.
+	 */
+	auto schedExceptionExport = build_indexed_export_entry<false>(
+	  imgHdr.scheduler(), SchedulerIndexedExports::ExceptionEntry);
 	auto schedExceptionEntry = build_pcc(imgHdr.scheduler());
-	schedExceptionEntry.address() += exceptionEntryOffset;
+	schedExceptionEntry.address() += schedExceptionExport->functionStart;
 	schedExceptionEntry =
 	  seal_entry(schedExceptionEntry, InterruptStatus::Disabled);
 	ret.schedulerExceptionEntryPCC = schedExceptionEntry;
@@ -1502,8 +1530,9 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	  build<void *, Root::Type::RWStoreL>(imgHdr.switcher.code,
 	                                      imgHdr.switcher.scheduler_csp());
 
-	Debug::log("Scheduler exception entry information:\nPCC: {}\nCGP: "
-	           "{}\n&PCC: {}\n&CSP: {}",
+	Debug::log("Scheduler exception entry information:\n"
+	           "&Export: {}\nPCC: {}\nCGP: {}\n&PCC: {}\n&CSP: {}",
+	           schedExceptionExport,
 	           schedExceptionEntry,
 	           schedulerCGP,
 	           ret.switcherSchedulerExceptionEntryPCC,
@@ -1565,22 +1594,29 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	Debug::log("Switcher exception entry vector: {}",
 	           ret.switcherExceptionEntryPCC);
 
-	// Set the scheduler entry point to the scheduler_entry export.
-	// TODO: We should probably have a separate scheduler linker script that
-	// exposes this.  If the scheduler is no longer creating threads, we can
-	// probably just set up the trusted stack pointer to be the idle thread and
-	// invoke the exception entry point.
-	auto exportEntry = build<ExportEntry>(
-	  imgHdr.scheduler().exportTable,
-	  LA_ABS(__export_scheduler__Z15scheduler_entryPK16ThreadLoaderInfo));
-	exportEntry.without_permissions(Permission::Store);
+	/*
+	 * Set the scheduler entry point to the scheduler_entry export.
+	 *
+	 * The scheduler compartment guarantees this be the 1st export entry (the
+	 * 0th being the exception entry vector, above).
+	 *
+	 * TODO: We should probably have a separate scheduler linker script that
+	 * exposes this.  If the scheduler is no longer creating threads, we can
+	 * probably just set up the trusted stack pointer to be the idle thread and
+	 * invoke the exception entry point.
+	 */
+
+	auto schedExportEntry = build_indexed_export_entry<true>(
+	  imgHdr.scheduler(), SchedulerIndexedExports::SchedulerEntry);
 	Debug::Invariant(
-	  exportEntry->argument_register_count() == 1,
+	  schedExportEntry->argument_register_count() == 1,
 	  "Export entry for loader must take one argument, takes: {}",
-	  exportEntry->argument_register_count());
-	ret.schedulerExportEntry = exportEntry.seal(exportSealingKey);
+	  schedExportEntry->argument_register_count());
+	ret.schedulerExportEntry =
+	  schedExportEntry.seal(exportSealingKey).template cast<const void>().get();
 
 	ret.switcherPCC = switcherPCC;
 
-	Debug::log("Scheduler initialization entry vector: {}", exportEntry);
+	Debug::log("Scheduler initialization entry vector: {}",
+	           ret.schedulerExportEntry);
 }

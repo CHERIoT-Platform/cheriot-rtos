@@ -333,8 +333,10 @@ namespace
 
 } // namespace
 
-[[cheriot::interrupt_state(disabled)]] int __cheri_compartment("scheduler")
-  scheduler_entry(const ThreadLoaderInfo *info)
+static __attribute__((used)) int
+scheduler_entry(const ThreadLoaderInfo *info) __asm__("scheduler_entry");
+
+static int scheduler_entry(const ThreadLoaderInfo *info)
 {
 	Debug::Invariant(Capability{info}.length() ==
 	                   sizeof(*info) * CONFIG_THREADS_NUM,
@@ -358,12 +360,36 @@ namespace
 	return 0;
 }
 
-[[cheriot::interrupt_state(disabled)]] CHERI_SEALED(TrustedStack *)
-  __cheri_compartment("scheduler")
-    exception_entry(CHERI_SEALED(TrustedStack *) sealedTStack,
-	                size_t mcause,
-	                size_t mepc,
-	                size_t mtval)
+static_assert(SchedulerIndexedExports::SchedulerEntry == 0);
+__asm__("\n\t.pushsection .indexed_compartment_exports.0, \"awR\", @progbits"
+        "\n\t.type __export_scheduler_scheduler_entry, @object"
+        "\n\t.global __export_scheduler_scheduler_entry"
+        "\n\t.p2align 2"
+        "\n__export_scheduler_scheduler_entry:"
+        "\n\t.half scheduler_entry - __compartment_pcc_start"
+        "\n\t.byte 0" // No minimum stack size
+        /*
+         * Entry flags (see sdk/core/loader/types.h's `ExportEntry`):
+         *   0: this entry is a function, not a sealing key
+         *   00: reserved bits
+         *   10: InterruptStatus::Disabled
+         *   001: Function takes 1 argument
+         */
+        "\n\t.byte 0b00010001"
+        "\n\t.size __export_scheduler_scheduler_entry, 4"
+        "\n\t.popsection\n");
+
+static __attribute__((used)) CHERI_SEALED(TrustedStack *)
+  exception_entry(CHERI_SEALED(TrustedStack *) sealedTStack,
+                  size_t mcause,
+                  size_t mepc,
+                  size_t mtval) __asm__("exception_entry");
+
+static CHERI_SEALED(TrustedStack *)
+  exception_entry(CHERI_SEALED(TrustedStack *) sealedTStack,
+                  size_t mcause,
+                  size_t mepc,
+                  size_t mtval)
 {
 	if constexpr (DebugScheduler)
 	{
@@ -462,6 +488,18 @@ namespace
 	}
 	return newContext;
 }
+
+static_assert(SchedulerIndexedExports::ExceptionEntry == 1);
+__asm__("\n\t.pushsection .indexed_compartment_exports.1, \"awR\", @progbits"
+        "\n\t.type __export_scheduler_exception_entry, @object"
+        "\n\t.global __export_scheduler_exception_entry"
+        "\n\t.p2align 2"
+        "\n__export_scheduler_exception_entry:"
+        "\n\t.half exception_entry - __compartment_pcc_start"
+        "\n\t.byte 0" // No minimum stack size; it would be unenforced anyway
+        "\n\t.byte 0" // No flags; they're ignored by the loader anyway
+        "\n\t.size __export_scheduler_exception_entry, 4"
+        "\n\t.popsection\n");
 
 // thread APIs
 SystickReturn __cheri_compartment("scheduler") thread_systemtick_get()
