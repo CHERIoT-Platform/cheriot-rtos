@@ -401,6 +401,16 @@ namespace loader
 		              "BigAddressRange should be an address range");
 
 		/**
+		 * Program code range (all compartment and library PCCs).
+		 */
+		BigAddressRange pccsRange;
+
+		/**
+		 * Program mutable data range (all compartment GDCs).
+		 */
+		BigAddressRange gdcsRange;
+
+		/**
 		 * Image-spanning capability relocation records
 		 */
 		ShiftedAddressRange<2> capRelocs;

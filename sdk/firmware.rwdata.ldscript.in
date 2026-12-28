@@ -105,6 +105,14 @@ __cap_relocs :
 {
     __compart_headers = .;
 
+    # ImgHdr::pccsRange: a ImgHdr::BigAddressRange into which all PCCs point
+    LONG(__compart_pccs);
+    LONG(__compart_pccs_end);
+
+    # ImgHdr::cgpsRange: a ImgHdr::BigAddressRange into which all CGPs point
+    LONG(__compart_cgps);
+    LONG(__compart_cgps_end);
+
     # ImgHdr::capRelocs: a ImgHdr::ShiftedAddressRange<2> containing
     # image-spanning capability relocation records (CapReloc).
     LONG(ADDR(__cap_relocs));

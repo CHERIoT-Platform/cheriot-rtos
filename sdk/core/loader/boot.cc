@@ -372,6 +372,19 @@ namespace
 	}
 
 	/**
+	 * Helper to determine whether a range is completely contained within
+	 * another range.
+	 */
+	bool contains(const auto &rangeSuper, const auto &rangeSub)
+	    requires(IsAddressRange<decltype(rangeSuper)> &&
+		         IsAddressRange<decltype(rangeSub)>)
+	{
+		return (rangeSuper.start() <= rangeSub.start()) &&
+		       (rangeSuper.start() + rangeSuper.size() >=
+		        rangeSub.start() + rangeSub.size());
+	}
+
+	/**
 	 * Helper to determine whether an address is within a range.  The template
 	 * parameter specifies the type that the object is expected to be.  The
 	 * object must be completely contained within the range.
@@ -1255,31 +1268,29 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	                 "Invalid magic field in header: {}",
 	                 imgHdr.magic);
 
-	// Do some sanity checking on the headers.
-	ptraddr_t lastCodeEnd = LA_ABS(__compart_pccs);
-	ptraddr_t lastDataEnd = LA_ABS(__compart_cgps);
+	/*
+	 * Cross-check image header: compartment and library code must be in
+	 * increasing address order within a single range.  Compartment data
+	 * similarly.
+	 */
+	ptraddr_t lastCodeEnd = imgHdr.pccsRange.start();
+	ptraddr_t lastDataEnd = imgHdr.gdcsRange.start();
 	int       i           = 0;
 	Debug::log("Checking compartments");
 	for (auto &header : imgHdr.libraries_and_compartments())
 	{
 		Debug::log("Checking compartment headers for compartment {}", i);
 		Debug::Invariant(
-		  header.code.start() >= LA_ABS(__compart_pccs),
-		  "Compartment {} PCC ({}) is before the PCC section start {}",
-		  i,
-		  header.code.start(),
-		  LA_ABS(__compart_pccs));
-		Debug::Invariant(
-		  header.code.start() + header.code.size() <=
-		    LA_ABS(__compart_pccs_end),
-		  "Compartment {} PCC ({} + {}) extends after the PCC section end {}",
+		  contains(imgHdr.pccsRange, header.code),
+		  "Compartment {} code ({}+{}) not within PCCs region ({}+{})",
 		  i,
 		  header.code.start(),
 		  header.code.size(),
-		  LA_ABS(__compart_pccs_end));
+		  imgHdr.pccsRange.start(),
+		  imgHdr.pccsRange.size());
 		Debug::Invariant(
 		  header.code.start() >= lastCodeEnd,
-		  "Compartment {} overlaps previous compartment ({} < {}",
+		  "Compartment {} overlaps previous compartment ({} < {})",
 		  i,
 		  header.code.start(),
 		  lastCodeEnd);
@@ -1287,19 +1298,13 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 		if (header.data.size() != 0)
 		{
 			Debug::Invariant(
-			  header.data.start() >= LA_ABS(__compart_cgps),
-			  "Compartment {} CGP ({}) is before the CGP section start {}",
+			  contains(imgHdr.gdcsRange, header.data),
+			  "Compartment {} data ({}+{}) not within GDCs region ({}+{})",
 			  i,
 			  header.data.start(),
-			  LA_ABS(__compart_cgps));
-			Debug::Invariant(header.data.start() + header.data.size() <=
-			                   LA_ABS(__compart_cgps_end),
-			                 "Compartment {} CGP ({} + {}) extends after the "
-			                 "CGP section end {}",
-			                 i,
-			                 header.data.start(),
-			                 header.data.size(),
-			                 LA_ABS(__compart_cgps_end));
+			  header.data.size(),
+			  imgHdr.gdcsRange.start(),
+			  imgHdr.gdcsRange.size());
 			Debug::Invariant(
 			  header.data.start() >= lastDataEnd,
 			  "Compartment {} overlaps previous compartment ({} < {}",
