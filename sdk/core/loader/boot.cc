@@ -462,7 +462,7 @@ namespace
 	{
 		// Helper to construct a writeable pointer to an export table.
 		auto getExportTableHeader = [](const auto &range) {
-			auto header = build<ExportTable>(range);
+			auto header = build<ExportTableHeader>(range);
 			Debug::Invariant(((header.address()) & 0x7) == 0,
 			                 "Export table {} is not capability aligned\n",
 			                 header);

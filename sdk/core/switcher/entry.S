@@ -782,9 +782,9 @@ __Z26compartment_switcher_entryz:
 	 */
 //.Lswitch_callee_load:
 	// At this point we begin loading callee compartment state.
-	clc                cgp, ExportTable_offset_cgp(ct1)
+	clc                cgp, ExportTableHeader_offset_cgp(ct1)
 	// Atlas update: gp: target compartment CGP
-	clc                cra, ExportTable_offset_pcc(ct1)
+	clc                cra, ExportTableHeader_offset_pcc(ct1)
 	cincoffset         cra, cra, s0
 	/*
 	 * Atlas update:
@@ -1519,7 +1519,7 @@ exception_entry_asm:
 	 */
 	cgetbase           s0, ct1
 	csetaddr           ct1, ct1, s0
-	clhu               s0, ExportTable_offset_errorHandler(ct1)
+	clhu               s0, ExportTableHeader_offset_errorHandler(ct1)
 
 //.Lhandle_error_try_stackful:
 	/*
@@ -1550,7 +1550,7 @@ exception_entry_asm:
 	cgetbase           s0, ct1
 	csetaddr           ct1, ct1, s0
 	// Atlas: t1: pointer to callee's export table
-	clhu               s0, ExportTable_offset_errorHandlerStackless(ct1)
+	clhu               s0, ExportTableHeader_offset_errorHandlerStackless(ct1)
 	/*
 	 * A value of 0xffff indicates no error handler.  Give up if there is no
 	 * error handler for this compartment, having already tried any stackful
@@ -1655,8 +1655,8 @@ exception_entry_asm:
 	bgtu               s1, ra, .Lcommon_force_unwind
 
 	// Load the pristine pcc and cgp for the invoked compartment.
-	clc                cra, ExportTable_offset_pcc(ct1)
-	clc                cgp, ExportTable_offset_cgp(ct1)
+	clc                cra, ExportTableHeader_offset_pcc(ct1)
+	clc                cgp, ExportTableHeader_offset_cgp(ct1)
 	/*
 	 * Set the jump target to the error handler entry point.  This may result in
 	 * something out-of-bounds if the compartment has a malicious value for
@@ -1870,7 +1870,7 @@ exception_entry_asm:
 	clc                ct0, TrustedStackFrame_offset_calleeExportTable(ctp)
 	cgetbase           s0, ct0
 	csetaddr           ct0, ct0, s0
-	clc                ct0, ExportTable_offset_pcc(ct0)
+	clc                ct0, ExportTableHeader_offset_pcc(ct0)
 	// Atlas update: t0: compartment .text / PCC
 
 	// 2. Load the untrusted PCC from the handler's returned spill area (sp).
