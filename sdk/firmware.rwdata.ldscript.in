@@ -123,6 +123,15 @@ __cap_relocs :
     LONG(__revoker_scan_start);
     LONG(__export_mem_heap_end);
 
+    # ImgHdr::mmiosRange: a ImgHdr::BigAddressRange containing all MMIO devices
+    LONG(__mmio_region_start);
+    LONG(__mmio_region_end);
+
+    # ImgHdr::staticSharedObjectsRange: a ImgHdr::BigAddressRange containing all
+    # static shared objects
+    LONG(__shared_objects_start);
+    LONG(__shared_objects_end);
+
     # ImgHdr::switcher
     */cheriot.switcher.o(.cheriot_compartment_header);
 

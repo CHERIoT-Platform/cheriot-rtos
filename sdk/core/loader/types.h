@@ -416,6 +416,21 @@ namespace loader
 		BigAddressRange revokerSweepRange;
 
 		/**
+		 * The range of MMIO devices.  Import table entries may point outside
+		 * compartment export entries if their addresses are within this range;
+		 * this is what enables the MMIO_CAPABILITY primitives.
+		 */
+		BigAddressRange mmiosRange;
+
+		/**
+		 * The range of statically-allocated shared objects.  Import table
+		 * entries may point outside compartment export entries if their
+		 * addresses are within this range; this is what enables the
+		 * SHARED_OBJECT primitives.
+		 */
+		BigAddressRange staticSharedObjectsRange;
+
+		/**
 		 * The header for the switcher.  This is not a full compartment, it has
 		 * no state other than its code, which contains read-only globals for a
 		 * sealing key and the capabilities required to enter the scheduler.

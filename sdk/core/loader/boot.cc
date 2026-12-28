@@ -613,19 +613,17 @@ namespace
 			// way of setting up shared objects), allow the hazard-pointer
 			// region and hazard epoch to be excluded from this test.
 			Debug::Invariant(
-			  ((entry.address >= LA_ABS(__mmio_region_start)) &&
-			   (entry.address + entry.size() <= LA_ABS(__mmio_region_end))) ||
-			    ((entry.address >= LA_ABS(__shared_objects_start)) &&
-				 (entry.address + entry.size() <=
-				  LA_ABS(__shared_objects_end))),
-			  "{}--{} is not in the MMIO range ({}--{}) or the shared object "
-			  "range ({}--{})",
+			  contains(image.mmiosRange, entry.address, entry.size()) ||
+			    contains(
+			      image.staticSharedObjectsRange, entry.address, entry.size()),
+			  "{}--{} is not in the MMIO range ({}+{}) or the shared object "
+			  "range ({}+{})",
 			  entry.address,
 			  entry.address + entry.size(),
-			  LA_ABS(__mmio_region_start),
-			  LA_ABS(__mmio_region_end),
-			  LA_ABS(__shared_objects_start),
-			  LA_ABS(__shared_objects_end));
+			  image.mmiosRange.start(),
+			  image.mmiosRange.size(),
+			  image.staticSharedObjectsRange.start(),
+			  image.staticSharedObjectsRange.size());
 
 			auto ret = build(entry.address, entry.size());
 			// Remove any permissions that shouldn't be held here.
