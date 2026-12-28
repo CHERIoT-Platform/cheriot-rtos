@@ -1186,7 +1186,7 @@ namespace loader
 		/**
 		 * Returns the interrupt status for this entry.
 		 */
-		InterruptStatus interrupt_status()
+		[[nodiscard]] InterruptStatus interrupt_status() const
 		{
 			uint8_t status =
 			  (flags & InterruptStatusMask) >> InterruptStatusShift;
@@ -1196,7 +1196,7 @@ namespace loader
 		/**
 		 * Returns the number of argument registers.
 		 */
-		unsigned argument_register_count()
+		[[nodiscard]] unsigned argument_register_count() const
 		{
 			// The low three bits are the number of registers to preserve.
 			return flags & 0x7;
@@ -1205,7 +1205,7 @@ namespace loader
 		/**
 		 * Returns true if this export table entry is a static sealing type.
 		 */
-		bool is_sealing_type()
+		[[nodiscard]] bool is_sealing_type() const
 		{
 			return (flags & SealingTypeEntry);
 		}
