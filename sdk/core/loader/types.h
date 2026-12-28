@@ -1083,6 +1083,20 @@ namespace loader
 	};
 
 	/**
+	 * The size of all fields in an ExportTableHeader.
+	 *
+	 * Marking the structure as __packed triggers warnings since it contains
+	 * capablities, and leaving it unmarked introduces some padding that isn't
+	 * actually present in the tables generated in our linker script.
+	 */
+	static constexpr size_t ExportTableHeaderSize = 20;
+
+	// It's not quite what we mean, but it captures what's going on
+	static_assert(ExportTableHeaderSize ==
+	              offsetof(ExportTableHeader, errorHandlerStackless) +
+	                sizeof(ExportTableHeader::errorHandlerStackless));
+
+	/**
 	 * The interrupt status for a called function.
 	 *
 	 * The values correspond to the encoding in the export table.
