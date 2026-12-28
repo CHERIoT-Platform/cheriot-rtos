@@ -1102,7 +1102,6 @@ namespace
 		// Find the library compartment that contains an address in its code or
 		// data section.
 		auto findCompartment = [&](ptraddr_t address) -> auto & {
-			Debug::log("Capreloc address is {}", address);
 			for (auto &compartment : image.libraries_and_compartments())
 			{
 				if (contains(compartment.code, address) ||
@@ -1214,11 +1213,8 @@ namespace
 				cap.bounds().set_inexact(reloc.len);
 			}
 			cap.address() += offset;
-			Debug::log("Writing cap reloc {}\nto  {}\nPCC {}\nCGP {}",
-			           cap,
-			           location,
-			           pcc,
-			           cgp);
+			Debug::log(
+			  "Writing cap reloc to {}\nPCC {}\nCGP {}", location, pcc, cgp);
 			*location = cap;
 		}
 	}
