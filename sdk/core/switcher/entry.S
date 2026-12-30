@@ -1284,7 +1284,7 @@ exception_entry_asm:
 	 * 0 at this point), but if it returns to us (that is, we reach here), the
 	 * use of the sentry created by cjalr will have restored us to deferring
 	 * interrupts, and we will remain in that posture until the mret in
-	 * .Lcommon_context_install.
+	 * `.Lcommon_context_install_gprs`.
 	 */
 
 	// Switch onto the new thread's trusted stack
@@ -1322,9 +1322,9 @@ exception_entry_asm:
 
 #if __has_include(<platform-switcher_cpu_features.inc>)
 	/*
-	 * This is, uniquely of all paths into .Lcommon_context_install, potentially
-	 * a cross-thread switch.  Restore the cpuFeatures value from the
-	 * innermost compartment invocation.
+	 * This is, uniquely of all paths into `.Lcommon_context_install` (or
+	 * `.Lcommon_context_install_gprs`), potentially a cross-thread switch.
+	 * Restore the cpuFeatures value from the innermost compartment invocation.
 	 *
 	 * Recall "The TrustedStack::frameoffset Invariants".
 	 */
@@ -1350,7 +1350,6 @@ exception_entry_asm:
 .Lcommon_context_install:
 	/*
 	 * FROM: above
-	 * FROM: .Lhandle_error_install_context
 	 * FROM: .Lhandle_return_context_install
 	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
 	 * LIVE IN: mtdc, sp, t2
@@ -1370,6 +1369,20 @@ exception_entry_asm:
 	csrw               CSR_MSHWM, ra
 	clw                ra, TrustedStack_offset_mshwmb(csp)
 	csrw               CSR_MSHWMB, ra
+
+.Lcommon_context_install_gprs:
+	/*
+	 * FROM: above
+	 * FROM: .Lhandle_error_install_context
+	 * INTERRUPT REQUIRE: deferred (TrustedStack spill frame is precious)
+	 * LIVE IN: mtdc, sp, t2
+	 *
+	 * Atlas:
+	 *  mtdc, sp: TrustedStack pointer
+	 *  t2: target pcc to resume
+	 *  ra, gp, tp, t0, t1, s0, s1, a0, a1, a2, a3, a4, a5: dead
+	 */
+
 	cspecialw          mepcc, ct2
 
 	/*
@@ -1684,7 +1697,7 @@ exception_entry_asm:
 	csrr               a1, mtval
 	li                 a2, 0
 	cmove              csp, ct0
-	// Atlas: sp: taget compartment invocation stack pointer
+	// Atlas: sp: target compartment invocation stack pointer
 	j                  .Lhandle_error_handler_invoke
 
 .Lhandle_error_stack_setup:
@@ -1766,7 +1779,47 @@ exception_entry_asm:
 	 *  - a1: mtval
 	 *  - a2: zero
 	 */
-	csrsi              mstatus, MSTATUS_MIE
+
+	/*
+	 * Enable interrupts.  While here, also set MPIE (IRQ enable after the next
+	 * `mret`).  There are several cases to consider:
+	 *
+	 * 1. The handler induces an unwind.  In this case, we're off to
+	 *   `.Lcommon_force_unwind`, which is a thin shim before
+	 *   `switcher_after_compartment_call`.  If that doesn't end up killing the
+	 *   thread (that is, it avoids `.Lcommon_defer_irqs_and_thread_exit`), then
+	 *   we do not `mret`, but rather `cret` out of the switcher, to a
+	 *   backward-arc sentry that captured the IRQ state as of the caller's jump
+	 *   into the switcher.  At that point, `mstatus.MIE` is clobbered and
+	 *   `mstatus.MPIE` is effectively discarded, as we will not `mret` without
+	 *   taking another fault first.
+	 *
+	 * 2. The handler returns InstallContext.
+	 *
+	 *    Presume first that we are not preempted while running the handler.  In
+	 *    this case, we ultimately reach the `mret` in
+	 *    `.Lcommon_context_install_gprs`.  Since
+	 *    `.Lhandle_error_handler_return` does not alter `mstatus.MPIE`, that
+	 *    `mret` ensures that interrupts are enabled when we go back to
+	 *    application code.
+	 *
+	 *    If we take an interrupt between `.Lhandle_error_handler_invoke_irqs`
+	 *    and `.Lhandle_error_handler_return`, then `mstatus` will be clobbered.
+	 *    In particular, the interrupt's associated `mret` (also in
+	 *    `.Lcommon_context_install_gprs`, but the one that brings us back on
+	 *    core, not the one that we'll reach after
+	 *    `.Lhandle_error_handler_return`) is specified to always set
+	 *    `mstatus.MPIE`.  That's remarkably convenient for our purposes!
+	 *
+	 *    If the handler faults (rather than being interrupted) in that same
+	 *    window, the check for fault reentrancy will instead force an unwind,
+	 *    which we covered above.  (The fault handler's state on the stack is,
+	 *    of course, discarded during that unwind.)
+	 */
+	csrr               t0, mstatus
+	ori                t0, t0, (MSTATUS_MIE | MSTATUS_MPIE)
+	csrw               mstatus, t0
+
 //.Lhandle_error_handler_invoke_irqs:
 	// INTERRUPT ASSUME: enabled
 
@@ -1846,13 +1899,7 @@ exception_entry_asm:
 
 	cspecialr          ct1, mtdc
 	// Atlas update: t1: pointer to TrustedStack
-	/*
-	 * Update the spilled copy of the stack high water mark to ensure that we
-	 * will clear all of the stack used by the error handler and the spilled
-	 * context.
-	 */
-	csrr               t0, CSR_MSHWM
-	csw                t0, TrustedStack_offset_mshwm(ct1)
+
 	clhu               tp, TrustedStack_offset_frameoffset(ct1)
 	addi               tp, tp, -TrustedStackFrame_size
 	// Atlas update: tp: pointer to the current available trusted stack frame.
@@ -1911,7 +1958,7 @@ exception_entry_asm:
 	 */
 	cmove              csp, ct1
 	// LIVE OUT: mtdc, sp, t2
-	j                  .Lcommon_context_install
+	j                  .Lcommon_context_install_gprs
 
 .Lcommon_defer_irqs_and_thread_exit:
 	/*
@@ -2046,7 +2093,7 @@ exception_entry_asm:
 	 * We do this by vectoring to a `cjalr ra` (`cret`) instruction through
 	 * `mepcc`; whee!  Overwrites the stored context a0 and a1 with the current
 	 * values of those registers, effectively passing them through
-	 * .Lcommon_context_install.
+	 * `.Lcommon_context_install`.
 	 */
 .Lhandle_return_context_install:
 	/*
