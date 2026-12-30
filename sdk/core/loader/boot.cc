@@ -503,47 +503,6 @@ namespace
 	}
 
 	/**
-	 * Find an export table target.  This looks for the address within
-	 * all of the export tables in the image.  The `size` parameter is used if
-	 * this is an MMIO import, the `lib` parameter is used to derive
-	 * capabilities for the library compartment.
-	 */
-	void *find_export_entry_point(const ImgHdr &image, ImportEntry &entry)
-	{
-		/// Build an export table entry for the given compartment.
-		auto buildExportEntry = [&](const auto &compartment) {
-			auto exportEntry     = build(compartment.exportTable, entry.address)
-			                         .template cast<ExportEntry>();
-			auto interruptStatus = exportEntry->interrupt_status();
-			Debug::Invariant(
-			  (interruptStatus == InterruptStatus::Disabled),
-			  "Initialisation functions must have interrupts disabled");
-			Debug::Invariant(exportEntry->argument_register_count() == 0,
-			                 "Exported initialiser must have 0 arguments");
-			exportEntry.without_permissions(Permission::Store);
-			return exportEntry.seal(exportSealingKey);
-		};
-
-		for (auto &compartment : image.privilegedCompartments)
-		{
-			if (contains<ExportEntry>(compartment.exportTable, entry.address))
-			{
-				return buildExportEntry(compartment);
-			}
-		}
-
-		for (auto &compartment : image.compartments())
-		{
-			if (contains<ExportEntry>(compartment.exportTable, entry.address))
-			{
-				return buildExportEntry(compartment);
-			}
-		}
-		Debug::Invariant(false, "Invalid initialiser: {}", entry.address);
-		return nullptr;
-	}
-
-	/**
 	 * Find an export table target.  This looks for the `target` address within
 	 * all of the export tables in the image.  The `size` parameter is used if
 	 * this is an MMIO import, the `lib` parameter is used to derive
@@ -1461,17 +1420,60 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 		populate_imports(imgHdr, compartment, switcherPCC);
 	}
 
-	Debug::log("Initialisers: {}--{}",
-	           imgHdr.initialisers.start(),
-	           imgHdr.initialisers.end());
-	auto importEntryRange = build_range<ImportEntry>(imgHdr.initialisers);
-	ret.initialiserList   = importEntryRange.begin();
-	for (auto &importEntries : importEntryRange)
 	{
-		Debug::log("Initialiser import: {}", &importEntries);
-		Debug::log("Initialiser import: {}", importEntries.address);
-		*reinterpret_cast<void **>(&importEntries) =
-		  find_export_entry_point(imgHdr, importEntries);
+		auto findInitialiser =
+		  [&](ImportEntry &entry) -> Capability<const ExportEntry, true> {
+			auto found = [&entry](const auto &compartment)
+			  -> Capability<const ExportEntry, true> {
+				auto exportEntry =
+				  build<ExportEntry>(compartment.exportTable, entry.address);
+
+				auto interruptStatus = exportEntry->interrupt_status();
+				Debug::Invariant(
+				  (interruptStatus == InterruptStatus::Disabled),
+				  "Initialisation functions must have interrupts disabled");
+				Debug::Invariant(exportEntry->argument_register_count() == 0,
+				                 "Exported initialiser must have 0 arguments");
+
+				exportEntry.without_permissions(Permission::Store);
+				return exportEntry.template cast<const ExportEntry>().seal(
+				  exportSealingKey);
+			};
+
+			for (auto &compartment : imgHdr.privilegedCompartments)
+			{
+				if (contains<ExportEntry>(compartment.exportTable,
+				                          entry.address))
+				{
+					return found(compartment);
+				}
+			}
+
+			for (auto &compartment : imgHdr.compartments())
+			{
+				if (contains<ExportEntry>(compartment.exportTable,
+				                          entry.address))
+				{
+					return found(compartment);
+				}
+			}
+			Debug::Invariant(false, "Invalid initialiser: {}", entry.address);
+			return nullptr;
+		};
+
+		Debug::log("Initialisers: {}--{}",
+		           imgHdr.initialisers.start(),
+		           imgHdr.initialisers.end());
+		auto importEntryRange = build_range<ImportEntry>(imgHdr.initialisers);
+		ret.initialiserList   = importEntryRange.begin();
+		for (auto &importEntry : importEntryRange)
+		{
+			Debug::log("Initialiser import: {}", &importEntry);
+			Debug::log("Initialiser import: {}", importEntry.address);
+
+			*reinterpret_cast<Capability<const ExportEntry, true> *>(
+			  &importEntry) = findInitialiser(importEntry);
+		}
 	}
 
 	Debug::log("Creating boot threads\n");
