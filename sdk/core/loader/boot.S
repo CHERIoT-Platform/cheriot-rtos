@@ -4,6 +4,7 @@
 #include "constants.h"
 #include "defines.h"
 #include "../switcher/trusted-stack-assembly.h"
+#include "../switcher/misc-assembly.h"
 #include <cheri-builtins.h>
 
 #include <platform-switcher_cpu_features.h>

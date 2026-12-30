@@ -827,7 +827,7 @@ __Z26compartment_switcher_entryz:
 	 */
 	andi               t1, tp, ExportEntryInterruptStatusSwitcherMask
 	bnez               t1, .Lswitch_skip_interrupt_enable
-	csrsi              mstatus, 0x8
+	csrsi              mstatus, MSTATUS_MIE
 .Lswitch_skip_interrupt_enable:
 	/*
 	 * FROM: above
@@ -1766,7 +1766,7 @@ exception_entry_asm:
 	 *  - a1: mtval
 	 *  - a2: zero
 	 */
-	csrsi              mstatus, 0x8
+	csrsi              mstatus, MSTATUS_MIE
 //.Lhandle_error_handler_invoke_irqs:
 	// INTERRUPT ASSUME: enabled
 
@@ -1811,7 +1811,7 @@ exception_entry_asm:
 	 * TODO: Eventually we'd like to move this down onto the paths where it
 	 * actually matters and let most of this code run with interrupts enabled.
 	 */
-	csrci              mstatus, 0x8
+	csrci              mstatus, MSTATUS_MIE
 //.Lhandle_error_handler_return_irqs:
 	// INTERRUPT ASSUME: deferred
 
@@ -1918,7 +1918,7 @@ exception_entry_asm:
 	 * FROM: switcher_after_compartment_call
 	 * INTERRUPT REQUIRE: any
 	 */
-	csrci               mstatus, 0x8
+	csrci               mstatus, MSTATUS_MIE
 //.Lcommon_deferred_irqs_and_thread_exit:
 	// INTERRUPT ASSUME: deferred
 
