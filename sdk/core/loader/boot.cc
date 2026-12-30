@@ -623,18 +623,23 @@ namespace
 		{
 			// Clear the low bit to give the real address.
 			auto possibleLibcall = entry.address & ~1U;
+
 			// Helper to create the target of a library call.
-			auto createLibCall = [&](Capability<void> pcc) {
-				// Libcall export table entries are just sentry capabilities to
-				// the real target.  We need to get the address and interrupt
-				// status of the function from the target's export table and
-				// then construct a sentry of the correct kind derived from the
-				// compartment's PCC.
-				auto ent = build<ExportEntry>(possibleLibcall);
-				pcc.address() += ent->functionStart;
-				return seal_entry(pcc, ent->interrupt_status());
-			};
-			// If this is a libcall, set it up
+			auto createLibCall =
+			  [&]<const PermissionSet Permissions = UserPccPermissions>(
+			    auto &compartment) {
+				  // Libcall import table entries are just sentry capabilities
+				  // to the real target.  We need to get the address and
+				  // interrupt status of the function from the target's export
+				  // table and then construct a sentry of the correct kind
+				  // derived from the compartment's PCC.
+				  auto ent = build<ExportEntry>(possibleLibcall);
+
+				  auto pcc = build_pcc<Permissions>(compartment);
+				  pcc.address() += ent->functionStart;
+				  return seal_entry(pcc, ent->interrupt_status());
+			  };
+
 			for (auto &lib : image.libraries())
 			{
 				if (contains<ExportEntry>(lib.exportTable, possibleLibcall))
@@ -649,9 +654,10 @@ namespace
 					// Library export tables are not used after the loader has
 					// run; our linker script places them to the end of the
 					// image, which we make available for the heap.
-					return createLibCall(build_pcc(lib));
+					return createLibCall(lib);
 				}
 			}
+
 			for (auto &compartment : image.privilegedCompartments)
 			{
 				if (!compartment.is_privileged_library())
@@ -661,24 +667,20 @@ namespace
 				if (contains<ExportEntry>(compartment.exportTable,
 				                          possibleLibcall))
 				{
-					// TODO: Privileged library export tables should be moved
-					// to the end of the image as well.
-					return createLibCall(build_pcc(compartment));
+					return createLibCall(compartment);
 				}
 			}
+
 			// The switcher is a special case, it needs a richer set of
 			// permission (access system register) than other compartments, but
 			// is exposed as a library.
 			if (contains<ExportEntry>(image.switcher.exportTable,
 			                          possibleLibcall))
 			{
-				auto ent = build<ExportEntry>(possibleLibcall);
-				auto pcc =
-				  build<void, Root::Type::Execute, SwitcherPccPermissions>(
-				    image.switcher.code);
-				pcc.address() += ent->functionStart;
-				return seal_entry(pcc, ent->interrupt_status());
+				return createLibCall
+				  .template operator()<SwitcherPccPermissions>(image.switcher);
 			}
+
 			// We also use the library calling convention for local callbacks,
 			// so see if this points to our own export table.
 			if (contains<ExportEntry>(sourceCompartment.exportTable,
@@ -692,8 +694,9 @@ namespace
 					  possibleLibcall);
 				}
 
-				return createLibCall(build_pcc(sourceCompartment));
+				return createLibCall(sourceCompartment);
 			}
+
 			// Otherwise this is an MMIO space entry (we allow byte-granularity
 			// delegation of MMIO objects, so a low bit of 1 might be a
 			// coincidence).
@@ -721,8 +724,8 @@ namespace
 					if (contains<ExportEntry>(compartment.exportTable,
 					                          typeAddress))
 					{
-						auto exportEntry = build<ExportEntry>(
-						  compartment.exportTable, typeAddress);
+						auto exportEntry =
+						  buildExportEntryRaw(compartment, typeAddress);
 						Debug::Invariant(
 						  exportEntry->is_sealing_type(),
 						  "Sealed object points to invalid sealing type");
@@ -826,9 +829,9 @@ namespace
 			{
 				continue;
 			}
+
 			// Build an export table entry for the given compartment.
-			auto exportEntry =
-			  build<ExportEntry>(compartment.exportTable, importAddr);
+			auto exportEntry = buildExportEntryRaw(compartment, importAddr);
 
 			// If the export entry isn't a sealing type, this is not a
 			// reference to a sealing capability.
@@ -836,10 +839,12 @@ namespace
 			{
 				continue;
 			}
+
 			Debug::Invariant(exportEntry->functionStart == 0,
 			                 "Two import entries point to the same export "
 			                 "entry for a sealing key {}",
 			                 exportEntry);
+
 			// Allocate a new sealing key type.
 			exportEntry->functionStart = allocate_static_sealing_key();
 			Debug::log("Creating sealing key {}", exportEntry->functionStart);
