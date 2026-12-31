@@ -594,16 +594,18 @@ int queue_reset(TimeoutArgument timeout, struct MessageQueue *queue)
 {
 	HighBitFlagLock producerLock{queue->producer};
 	HighBitFlagLock consumerLock{queue->consumer};
+	int             retval = -ETIMEDOUT;
 	if (LockGuard producerGuard{producerLock, timeout})
 	{
 		if (LockGuard consumerGuard{consumerLock, timeout})
 		{
 			counter_store(&queue->producer, 0);
 			counter_store(&queue->consumer, 0);
+			retval = 0;
 		}
 	}
 	queue->producer.notify_all();
-	return -ETIMEDOUT;
+	return retval;
 }
 
 int queue_receive_multiple(TimeoutArgument      timeout,
