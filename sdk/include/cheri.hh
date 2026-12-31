@@ -1321,9 +1321,15 @@ namespace CHERI
 	template<PermissionSet Permissions = PermissionSet{Permission::Load},
 	         bool          CheckStack  = true,
 	         bool          EnforceStrictPermissions = false>
-	__always_inline inline bool
-	  check_pointer(auto  &ptr,
-	                size_t space = sizeof(std::remove_pointer<decltype(ptr)>))
+	__always_inline inline bool check_pointer(
+	  auto  &ptr,
+	  size_t space =
+	    sizeof(std::conditional_t<
+	           std::is_same_v<
+	             void,
+	             std::remove_pointer_t<std::remove_reference_t<decltype(ptr)>>>,
+	           char,
+	           std::remove_pointer_t<std::remove_reference_t<decltype(ptr)>>>))
 	    requires(std::is_pointer_v<std::remove_cvref_t<decltype(ptr)>> ||
 		         IsSmartPointerLike<std::remove_cvref_t<decltype(ptr)>>)
 	{
