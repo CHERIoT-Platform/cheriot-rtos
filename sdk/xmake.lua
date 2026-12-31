@@ -1097,8 +1097,12 @@ rule("cheriot.firmware.ldscript.conf")
 
 		local software_revoker = board.revoker == "software"
 
-		-- The heap, by default, starts immediately after globals and static shared objects
-		local heap_start = '.'
+		-- The heap, by default, starts immediately after globals and static
+		-- shared objects unless that would exceed the maximum supported size,
+		-- in which case we compute the start by reasoning backwards from the
+		-- (given) end address.
+		local heap_start =
+		  "MAX(., __export_mem_heap_end - __export_mem_heap_maximum_size)"
 		if board.heap.start then
 			heap_start = format("0x%x", board.heap.start)
 		end
