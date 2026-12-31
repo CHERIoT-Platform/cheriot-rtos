@@ -109,6 +109,10 @@ int queue_send_sealed(TimeoutArgument timeout,
 		return -EINVAL;
 	}
 	return with_unsealed(handle, MessageQueuePermitSend, [&](MessageQueue *q) {
+		if (!check_pointer(src, q->elementSize))
+		{
+			return -EPERM;
+		}
 		return queue_send(timeout, q, src);
 	});
 }
@@ -123,6 +127,12 @@ int queue_send_multiple_sealed(TimeoutArgument timeout,
 		return -EINVAL;
 	}
 	return with_unsealed(handle, MessageQueuePermitSend, [&](MessageQueue *q) {
+		size_t size;
+		bool   overflow = __builtin_mul_overflow(q->elementSize, count, &size);
+		if (overflow || !check_pointer(src, size))
+		{
+			return -EPERM;
+		}
 		return queue_send_multiple(timeout, q, src, count);
 	});
 }
@@ -137,6 +147,10 @@ int queue_receive_sealed(TimeoutArgument timeout,
 	}
 	return with_unsealed(
 	  handle, MessageQueuePermitReceive, [&](MessageQueue *q) {
+		  if (!check_pointer<CHERI::Permission::Store>(dst, q->elementSize))
+		  {
+			  return -EPERM;
+		  }
 		  return queue_receive(timeout, q, dst);
 	  });
 }
@@ -152,6 +166,12 @@ int queue_receive_multiple_sealed(TimeoutArgument timeout,
 	}
 	return with_unsealed(
 	  handle, MessageQueuePermitReceive, [&](MessageQueue *q) {
+		  size_t size;
+		  bool overflow = __builtin_mul_overflow(q->elementSize, count, &size);
+		  if (overflow || !check_pointer<CHERI::Permission::Store>(dst, size))
+		  {
+			  return -EPERM;
+		  }
 		  return queue_receive_multiple(timeout, q, dst, count);
 	  });
 }
