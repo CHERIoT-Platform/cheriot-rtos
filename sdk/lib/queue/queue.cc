@@ -748,9 +748,13 @@ int queue_items_remaining(struct MessageQueue *handle, size_t *items)
 void multiwaiter_queue_send_init(struct EventWaiterSource *source,
                                  struct MessageQueue      *handle)
 {
-	uint32_t producer   = counter_load(&handle->producer);
-	uint32_t consumer   = counter_load(&handle->consumer);
-	source->eventSource = &handle->consumer;
+	uint32_t   producer = counter_load(&handle->producer);
+	uint32_t   consumer = counter_load(&handle->consumer);
+	Capability counter  = &handle->consumer;
+	counter.permissions() &=
+	  {CHERI::Permission::Load, CHERI::Permission::Global};
+	counter.bounds()    = sizeof(uint32_t);
+	source->eventSource = counter;
 	source->value =
 	  is_full(handle->queueSize, producer, consumer) ? consumer : -1;
 }
@@ -758,8 +762,12 @@ void multiwaiter_queue_send_init(struct EventWaiterSource *source,
 void multiwaiter_queue_receive_init(struct EventWaiterSource *source,
                                     struct MessageQueue      *handle)
 {
-	uint32_t producer   = counter_load(&handle->producer);
-	uint32_t consumer   = counter_load(&handle->consumer);
-	source->eventSource = &handle->producer;
+	uint32_t   producer = counter_load(&handle->producer);
+	uint32_t   consumer = counter_load(&handle->consumer);
+	Capability counter  = &handle->producer;
+	counter.permissions() &=
+	  {CHERI::Permission::Load, CHERI::Permission::Global};
+	counter.bounds()    = sizeof(uint32_t);
+	source->eventSource = counter;
 	source->value       = is_empty(producer, consumer) ? producer : -1;
 }
