@@ -175,12 +175,12 @@ __clang_ignored_warning_push("-Watomic-alignment") namespace std
 			                      memory_order success,
 			                      memory_order failure) noexcept
 			{
-				__atomic_compare_exchange_n(&value,
-				                            as_underlying(&expected),
-				                            as_underlying(desired),
-				                            true,
-				                            int(success),
-				                            int(failure));
+				return __atomic_compare_exchange_n(&value,
+				                                   as_underlying(&expected),
+				                                   as_underlying(desired),
+				                                   true,
+				                                   int(success),
+				                                   int(failure));
 			}
 			__always_inline bool
 			compare_exchange_weak(T           &expected,
