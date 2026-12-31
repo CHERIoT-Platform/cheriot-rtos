@@ -1152,7 +1152,7 @@ namespace
 				if (tripped)
 				{
 					ConditionalDebug<true, Fn>::log(
-					  "Stack used: {} bytes (max {})", used, stackUsage);
+					  "Stack used: {} bytes (max {})", used, Expected);
 					if constexpr ((Mode == StackCheckMode::Asserting) ||
 					              (Mode == StackCheckMode::AssertingMonotonic))
 					{

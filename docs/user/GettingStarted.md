@@ -16,7 +16,7 @@ Cloning the repository
 This repository contains submodules and so must be cloned with:
 
 ```sh
-$ git clone --recurse https://github.com/microsoft/cheriot-rtos
+$ git clone --recurse https://github.com/CHERIoT-Platform/cheriot-rtos
 ```
 
 Building the test suite
@@ -203,7 +203,7 @@ $ opam install --yes sail
 Now clone the CHERIoT Sail repository:
 
 ```sh
-$ git clone --depth 1 --recurse https://github.com/microsoft/cheriot-sail
+$ git clone --depth 1 --recurse https://github.com/CHERIoT-Platform/cheriot-sail
 ```
 
 Make sure that all of the relevant opam environment variables are set and build the model:
@@ -426,7 +426,7 @@ You can copy the file mentioned in this line to the `SONATA` drive to run it.
 The script that `xmake run` invokes looks in common mount locations for macOS and some Linux distributions to try to find the SONATA device.
 
 If you are running in the dev container, you are in an isolated environment with no access to this filesystem.
-On most systems, you can add this as an explicit mount by adding the following to the [`devcontainer.json`](https://github.com/microsoft/cheriot-rtos/blob/main/.devcontainer/devcontainer.json) file:
+On most systems, you can add this as an explicit mount by adding the following to the [`devcontainer.json`](https://github.com/CHERIoT-Platform/cheriot-rtos/blob/main/.devcontainer/devcontainer.json) file:
 
 ```json
   "mounts": [
