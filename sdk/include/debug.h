@@ -6,6 +6,20 @@
 #ifndef __cplusplus
 
 /**
+ * Helper macro that copies the argument to fit in a uintptr_t.
+ */
+#	define CHERIOT_DEBUG_COPY_ARGUMENT(x)                                     \
+		({                                                                     \
+			typeof(x) __tmp = (x);                                             \
+			uintptr_t __return;                                                \
+			memcpy(&__return,                                                  \
+			       &__tmp,                                                     \
+			       sizeof(uintptr_t) > sizeof(__tmp) ? sizeof(__tmp)           \
+			                                         : sizeof(uintptr_t));     \
+			__return;                                                          \
+		})
+
+/**
  * Helper macro to convert the type of an argument to the corresponding
  * `DebugFormatArgument` value.
  *
@@ -13,18 +27,10 @@
  */
 #	define CHERIOT_DEBUG_MAP_ARGUMENT(x)                                      \
 		{_Generic((x),                                                         \
-		   double: ({                                                          \
-			          typeof(x) __tmp = (x);                                   \
-			          uintptr_t __return;                                      \
-			          memcpy(&__return, &__tmp, sizeof(double));               \
-			          __return;                                                \
-		          }),                                                          \
-		   float: ({                                                           \
-			          typeof(x) __tmp = (x);                                   \
-			          uintptr_t __return;                                      \
-			          memcpy(&__return, &__tmp, sizeof(float));                \
-			          __return;                                                \
-		          }),                                                          \
+		   double: CHERIOT_DEBUG_COPY_ARGUMENT(x),                             \
+		   float: CHERIOT_DEBUG_COPY_ARGUMENT(x),                              \
+		   long long: CHERIOT_DEBUG_COPY_ARGUMENT(x),                          \
+		   unsigned long long: CHERIOT_DEBUG_COPY_ARGUMENT(x),                 \
 		   default: (uintptr_t)(x)),                                           \
 		 _Generic((x),                                                         \
 		   _Bool: DebugFormatArgumentBool,                                     \
@@ -38,6 +44,7 @@
 		   signed long long: DebugFormatArgumentSignedNumber64,                \
 		   unsigned long long: DebugFormatArgumentUnsignedNumber64,            \
 		   char *: DebugFormatArgumentCString,                                 \
+		   const char *: DebugFormatArgumentCString,                           \
 		   default: DebugFormatArgumentPointer)}
 
 /**
@@ -123,6 +130,7 @@ namespace
 			                     msg,
 			                     arguments,
 			                     sizeof...(Args));
+			__builtin_trap();
 		}
 	}
 } // namespace
