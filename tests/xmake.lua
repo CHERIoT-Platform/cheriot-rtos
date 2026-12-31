@@ -290,7 +290,7 @@ rule("cheriot.tests")
 
 -- Compartment for the test entry point.
 compartment("test_runner")
-    add_files("test-runner.cc")
+    add_files("test-runner.cc", "compile-time-checks.cc")
     add_files("test-version.cc", { rules = { "cheriot.define-rtos-git-description" } } )
 
     add_rules("cheriot.tests")
