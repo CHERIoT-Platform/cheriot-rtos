@@ -1022,6 +1022,12 @@ namespace
 		size_t size    = chunk.size_get();
 		if (!isOwner)
 		{
+			if ((chunk.ownerID == 0) && (chunk.claims == 0))
+			{
+				Debug::log("Object is zombie kept alive only by ephemeral "
+				           "claims, it cannot be claimed in this state");
+				return false;
+			}
 			if (owner.quota < size)
 			{
 				Debug::log<DebugLevel::Warning>("quota insufficient");
@@ -1866,10 +1872,10 @@ __cheriot_minimum_stack(0x270) AllocatorCapability
 	return reinterpret_cast<AllocatorCapability>(-ECHILD);
 }
 
-__cheriot_minimum_stack(0x1a0) int recombine_quota(AllocatorCapability child,
+__cheriot_minimum_stack(0x1b0) int recombine_quota(AllocatorCapability child,
                                                    AllocatorCapability parent)
 {
-	STACK_CHECK(0x1a0);
+	STACK_CHECK(0x1b0);
 	LockGuard g{lock};
 
 	auto parentState =
