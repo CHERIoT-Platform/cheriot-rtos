@@ -114,17 +114,23 @@ class MultiWaiterInternal : public Handle</*IsDynamic*/ true>
 		return STATIC_SEALING_TYPE(MultiWaiterKey);
 	}
 
-	private:
 	/**
 	 * We place a limit on the number of waiters in an event queue to
 	 * bound the time spent traversing them.
 	 */
 	static constexpr size_t MaxMultiWaiterSize = 8;
 
+	private:
 	/**
 	 * The maximum number of events in this multiwaiter.
+	 *
+	 * This is set to -1 for multiwaiters that have been destroyed.
 	 */
-	const uint8_t Length;
+	int8_t length;
+
+	static_assert(MaxMultiWaiterSize <=
+	              std::numeric_limits<decltype(length)>::max());
+
 	/**
 	 * The current number of events in this multiwaiter.
 	 */
@@ -159,9 +165,9 @@ class MultiWaiterInternal : public Handle</*IsDynamic*/ true>
 	 * Returns the maximum number of event waiters that this is permitted
 	 * to hold.
 	 */
-	size_t capacity()
+	ssize_t capacity()
 	{
-		return Length;
+		return length;
 	}
 
 	/**
@@ -205,7 +211,10 @@ class MultiWaiterInternal : public Handle</*IsDynamic*/ true>
 			error = -ENOMEM;
 			return nullptr;
 		}
-		new (memory) MultiWaiterInternal(length);
+		// Explicit cast of length silences a warning about narrowing
+		// conversions.  The conversion is safe because the check above ensures
+		// that it is always in range.
+		new (memory) MultiWaiterInternal(static_cast<int8_t>(length));
 		error = 0;
 		return static_cast<CHERI_SEALED(MultiWaiterInternal *)>(sealed);
 	}
@@ -253,6 +262,9 @@ class MultiWaiterInternal : public Handle</*IsDynamic*/ true>
 	 */
 	~MultiWaiterInternal()
 	{
+		// Volatile store to ensure that the optimiser does not treat this as
+		// dead.
+		*reinterpret_cast<volatile decltype(length) *>(&length) = -1;
 		// If any thread is waiting on us, unregister and mark the thread as
 		// ready instead.
 		Thread::walk_thread_list(threads, [&](Thread *thread) {
@@ -273,7 +285,7 @@ class MultiWaiterInternal : public Handle</*IsDynamic*/ true>
 	bool get_results(EventWaiterSource *newEvents, size_t count)
 	{
 		// Collect all events that have fired.
-		Debug::Assert(count <= Length, "Invalid length {} > {}", count, Length);
+		Debug::Assert(count <= length, "Invalid length {} > {}", count, length);
 		bool found = false;
 		for (size_t i = 0; i < count; i++)
 		{
@@ -345,7 +357,7 @@ class MultiWaiterInternal : public Handle</*IsDynamic*/ true>
 	/**
 	 * Private constructor, called only from the factory method (`create`).
 	 */
-	MultiWaiterInternal(size_t length) : Length(length) {}
+	MultiWaiterInternal(int8_t length) : length(length) {}
 
 	/**
 	 * Priority-sorted wait queue for threads that are blocked on a

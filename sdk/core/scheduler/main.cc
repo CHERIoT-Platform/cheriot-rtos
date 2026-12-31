@@ -695,7 +695,13 @@ __cheriot_minimum_stack(0xc0) int multiwaiter_wait(TimeoutArgument    timeout,
 {
 	STACK_CHECK(0xc0);
 	return typed_op<MultiWaiterInternal>(waiter, [&](MultiWaiterInternal &mw) {
-		if (newEventsCount > mw.capacity())
+		// If the multiwaiter is being destroyed (destructor run but in process
+		// of being deallocated by the allocator, with interrupts enabled) then
+		// its capacity is set to -1, which will cause this check to fail.  The
+		// second check ensures that promotion from size_t to ssize_t does not
+		// wrap in exciting ways.
+		if ((newEventsCount > mw.capacity()) ||
+		    newEventsCount > MultiWaiterInternal::MaxMultiWaiterSize)
 		{
 			Debug::log("Too many events");
 			return -EINVAL;
