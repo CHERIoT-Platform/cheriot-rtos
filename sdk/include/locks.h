@@ -74,6 +74,13 @@ struct CountingSemaphoreState
 };
 
 /**
+ * `CountingSemaphoreState::count` is used for both the count and flags
+ * indicating that there are waiters.  This mask clears any bits that are used
+ * internally for tracking waiter state.
+ */
+static const uint32_t CountingSemaphoreCountMask = 0x7fff'ffff;
+
+/**
  * State for a barrier.
  *
  * A barrier is a primitive that allows a set of threads to rendezvous.  Each
@@ -284,6 +291,16 @@ int __cheri_libcall semaphore_get(TimeoutArgument                timeout,
  * the semaphore count above the maximum.
  */
 int __cheri_libcall semaphore_put(struct CountingSemaphoreState *semaphore);
+
+/**
+ * Returns the current count for the counting semaphore.  Note that this API is
+ * inherently racy because another thread may increment or decrement the count
+ * in parallel with this operation.
+ */
+static inline int semaphore_count(struct CountingSemaphoreState *semaphore)
+{
+	return semaphore->count & CountingSemaphoreCountMask;
+}
 
 /**
  * Wait on a barrier.  Returns 0 or 1 on success, or `-ETIMEDOUT` on failure.

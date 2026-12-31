@@ -3,7 +3,14 @@
 
 namespace
 {
+	/**
+	 * The bit used to indicate waiters.  This value is used directly in
+	 * `uxSemaphoreGetCount` in the FreeRTOS compatibility layer.  Any
+	 * additional bits used must be copied into that mask.
+	 */
 	constexpr uint32_t WaitersBit = 1 << 31;
+	// Used bits must be in the reserved bit of the word!
+	static_assert((WaitersBit & CountingSemaphoreCountMask) == 0);
 } // namespace
 
 int semaphore_get(TimeoutArgument timeout, CountingSemaphoreState *semaphore)

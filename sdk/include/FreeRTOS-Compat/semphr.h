@@ -306,10 +306,11 @@ static inline UBaseType_t uxSemaphoreGetCount(SemaphoreHandle_t xSemaphore)
 {
 	CHERIOT_FREERTOS_SEMAPHORE_SWITCH(xSemaphore)
 	{
-		CHERIOT_FREERTOS_SEMAPHORE_CASE(return xSemaphore->semaphore.count;)
+		CHERIOT_FREERTOS_SEMAPHORE_CASE(
+		  return semaphore_count(&xSemaphore->semaphore);)
 		CHERIOT_FREERTOS_RECURSIVE_MUTEX_CASE(
-		  return xSemaphore->recursiveMutex.lock.lockWord != 0;)
-		CHERIOT_FREERTOS_MUTEX_CASE(return xSemaphore->mutex.lockWord != 0;)
+		  return xSemaphore->recursiveMutex.lock.lockWord == 0;)
+		CHERIOT_FREERTOS_MUTEX_CASE(return xSemaphore->mutex.lockWord == 0;)
 	}
 	return 0;
 }
