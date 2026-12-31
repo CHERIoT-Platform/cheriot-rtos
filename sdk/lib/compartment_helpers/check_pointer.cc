@@ -42,5 +42,5 @@ bool __cheri_libcall check_timeout_pointer(const struct Timeout *timeout)
 	         timeout,
 	         sizeof(struct Timeout),
 	         PermissionSet{Permission::Load, Permission::Store}.as_raw(),
-	         false);
+	         true);
 }
