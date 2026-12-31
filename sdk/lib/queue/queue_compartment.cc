@@ -159,6 +159,10 @@ int queue_receive_multiple_sealed(TimeoutArgument timeout,
 int multiwaiter_queue_receive_init_sealed(struct EventWaiterSource *source,
                                           CHERI_SEALED(MessageQueue *) handle)
 {
+	if (!check_pointer(source))
+	{
+		return -EINVAL;
+	}
 	return with_unsealed(
 	  handle, MessageQueuePermitReceive, [&](MessageQueue *q) {
 		  multiwaiter_queue_receive_init(source, q);
@@ -169,6 +173,10 @@ int multiwaiter_queue_receive_init_sealed(struct EventWaiterSource *source,
 int multiwaiter_queue_send_init_sealed(struct EventWaiterSource *source,
                                        CHERI_SEALED(MessageQueue *) handle)
 {
+	if (!check_pointer(source))
+	{
+		return -EINVAL;
+	}
 	return with_unsealed(
 	  handle, MessageQueuePermitSend, [&](MessageQueue *queue) {
 		  multiwaiter_queue_send_init(source, queue);

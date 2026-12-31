@@ -13,6 +13,8 @@
 #include <queue.h>
 #include <timeout.h>
 
+using CHERI::Capability;
+
 static constexpr size_t ItemSize                    = 8;
 static constexpr size_t MaxItems                    = 2;
 static constexpr char   Message[MaxItems][ItemSize] = {"TstMsg0", "TstMsg1"};
@@ -250,6 +252,33 @@ void test_queue_sealed()
 	TEST_EQUAL(ret,
 	           -EPERM,
 	           "MessageQueue send destruction should have failed with -EPERM");
+
+	EventWaiterSource w;
+	multiwaiter_queue_receive_init_sealed(&w, queue);
+	Capability futex = w.eventSource;
+	debug_log("Receive futex: {}", futex);
+	TEST(futex.is_valid(), "Futex pointer is not valid");
+	TEST(!futex.permissions().contains(CHERI::Permission::Store),
+	     "Futex pointer is writeable");
+	TEST_EQUAL(futex.base(),
+	           futex.address(),
+	           "Futex pointer address is not start of object");
+	TEST_EQUAL(futex.length(),
+	           sizeof(uint32_t),
+	           "Futex pointer is not the correct length");
+	multiwaiter_queue_send_init_sealed(&w, queue);
+	futex = w.eventSource;
+	debug_log("Send futex: {}", futex);
+	TEST(futex.is_valid(), "Futex pointer is not valid");
+	TEST(futex.is_valid(), "Futex pointer is not valid");
+	TEST(!futex.permissions().contains(CHERI::Permission::Store),
+	     "Futex pointer is writeable");
+	TEST_EQUAL(futex.base(),
+	           futex.address(),
+	           "Futex pointer address is not start of object");
+	TEST_EQUAL(futex.length(),
+	           sizeof(uint32_t),
+	           "Futex pointer is not the correct length");
 
 	t   = 1;
 	ret = queue_destroy_sealed(&t, MALLOC_CAPABILITY, queue);
