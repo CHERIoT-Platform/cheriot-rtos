@@ -6,16 +6,21 @@ using Warn = ConditionalDebug<DebugLevel::Warning, "Debug test">;
 
 int test_debug_cxx()
 {
-	unsigned char x = 'c';
+	unsigned char      x   = 'c';
+	long long          ll  = 1234567890123456789LL;
+	unsigned long long ull = 0x123456789abcdefULL;
 	CHERIOT_DEBUG_LOG("Debug messages",
 	                  "Testing C++ debug log: 42:{}, true:{}, hello world:{}, "
-	                  "'c':{}, &x:{}, nullptr:{}",
+	                  "'c':{}, &x:{}, nullptr:{}, 1234567890123456789:{}, "
+	                  "0x123456789abcdef:{}",
 	                  42,
 	                  true,
 	                  "hello world",
 	                  'c',
 	                  &x,
-	                  nullptr);
+	                  nullptr,
+	                  ll,
+	                  ull);
 	// Just test that these compile:
 	CHERIOT_INVARIANT(true, "Testing C++ invariant failure: 42:{}", 42);
 	CHERIOT_INVARIANT(true, "Testing C++ invariant failure");
