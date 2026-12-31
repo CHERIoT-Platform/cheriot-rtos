@@ -41,7 +41,7 @@ int test_futex()
 
 	// Make sure that waking a futex with no sleepers doesn't crash!
 	ret = futex_wake(&futex, 1);
-	TEST(ret == 0, "Waking a futex with no sleepers should return 0");
+	TEST_EQUAL(ret, 0, "Waking a futex with no sleepers should return 0");
 	// Wake in another thread, ensure that we don't wake until the futex value
 	// has been set to 1.
 	async([]() {
