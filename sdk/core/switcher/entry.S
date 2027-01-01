@@ -960,8 +960,11 @@ switcher_after_compartment_call:
 	/*
 	 * Restore the cpuFeatures value from the caller's frame.  This value is
 	 * presumed already masked, so we need not spend the instructions here.
+	 *
+	 * Recall "The TrustedStack::frameoffset Invariants".
 	 */
-	clhu               s0, TrustedStackFrame_offset_cpuFeatures(ct1)
+	clhu               s0, (TrustedStackFrame_offset_cpuFeatures - \
+	                           TrustedStackFrame_size)(ct1)
 	platform_switcher_cpu_features_reactivate s0, s1
 	// Atlas update: s0, s1: dead (again)
 #endif
