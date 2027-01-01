@@ -452,6 +452,66 @@ namespace
 	Capability<void> trustedStackKey;
 
 	/**
+	 * Build an unsealed pointer to an ExportEntry in a given thing with a
+	 * `.exportTable` address range.  The returned capability's bounds include
+	 * the entire table's range, including its header, making it suitable to
+	 * seal as an import.
+	 *
+	 * The caller must ensure that the address is within the table; that is,
+	 * that `contains<ExportEntry>(compartment.exportTable, address)` is true,
+	 * which is usually already the case as the caller will have searched for
+	 * the compartment using exactly that test.  This method encapsulates
+	 * additional validity checks on the location of `ExportEntry`-s within an
+	 * export table.
+	 */
+	Capability<ExportEntry> build_export_entry_raw(auto     &compartment,
+	                                               ptraddr_t address)
+	    requires(IsAddressRange<decltype(compartment.exportTable)>)
+	{
+		auto exportTable = compartment.exportTable;
+
+		Debug::Invariant(
+		  address >= (exportTable.start() + ExportTableHeaderSize),
+		  "Export entry address {} points to header in table {}+{}",
+		  address,
+		  exportTable.start(),
+		  exportTable.size());
+
+		Debug::Invariant(
+		  (address - (exportTable.start() + ExportTableHeaderSize)) %
+		      sizeof(ExportEntry) ==
+		    0,
+		  "Export entry address {} has invalid offset in table {}+{}",
+		  address,
+		  exportTable.start(),
+		  exportTable.size());
+
+		return build<ExportEntry>(compartment.exportTable, address);
+	}
+
+	/**
+	 * The type of an import table entry pointing at a compartment call export
+	 * entry.
+	 *
+	 * TODO: In some sense, this should be a `const ExportEntry`, but since we
+	 * never unseal one, it's probably fine as is.
+	 */
+	using ImportedCompartmentCall = Capability<ExportEntry, true>;
+
+	/**
+	 * Given a return from `build_export_entry_raw`, build a sealed reference to
+	 * that compartment's export.  This is suitable for installation into a
+	 * compartment's import table.
+	 */
+	ImportedCompartmentCall
+	import_compartment_call(Capability<ExportEntry> entry)
+	{
+		auto res = entry;
+		res.without_permissions(Permission::Store);
+		return res.seal(exportSealingKey);
+	}
+
+	/**
 	 * Populate an ExportTable for a given compartment (anything that has a
 	 * .exportTable member and can be passed to build_pcc and build_cgp, but, in
 	 * practice, either a PrivilegedCompartmentHeader or a CompartmentHeader).
@@ -462,7 +522,7 @@ namespace
 	{
 		// Helper to construct a writeable pointer to an export table.
 		auto getExportTableHeader = [](const auto &range) {
-			auto header = build<ExportTable>(range);
+			auto header = build<ExportTableHeader>(range);
 			Debug::Invariant(((header.address()) & 0x7) == 0,
 			                 "Export table {} is not capability aligned\n",
 			                 header);
@@ -500,47 +560,6 @@ namespace
 
 		Debug::log("Error handler for compartment is {}",
 		           expTablePtr->errorHandler);
-	}
-
-	/**
-	 * Find an export table target.  This looks for the address within
-	 * all of the export tables in the image.  The `size` parameter is used if
-	 * this is an MMIO import, the `lib` parameter is used to derive
-	 * capabilities for the library compartment.
-	 */
-	void *find_export_entry_point(const ImgHdr &image, ImportEntry &entry)
-	{
-		/// Build an export table entry for the given compartment.
-		auto buildExportEntry = [&](const auto &compartment) {
-			auto exportEntry     = build(compartment.exportTable, entry.address)
-			                         .template cast<ExportEntry>();
-			auto interruptStatus = exportEntry->interrupt_status();
-			Debug::Invariant(
-			  (interruptStatus == InterruptStatus::Disabled),
-			  "Initialisation functions must have interrupts disabled");
-			Debug::Invariant(exportEntry->argument_register_count() == 0,
-			                 "Exported initialiser must have 0 arguments");
-			exportEntry.without_permissions(Permission::Store);
-			return exportEntry.seal(exportSealingKey);
-		};
-
-		for (auto &compartment : image.privilegedCompartments)
-		{
-			if (contains<ExportEntry>(compartment.exportTable, entry.address))
-			{
-				return buildExportEntry(compartment);
-			}
-		}
-
-		for (auto &compartment : image.compartments())
-		{
-			if (contains<ExportEntry>(compartment.exportTable, entry.address))
-			{
-				return buildExportEntry(compartment);
-			}
-		}
-		Debug::Invariant(false, "Invalid initialiser: {}", entry.address);
-		return nullptr;
 	}
 
 	/**
@@ -641,18 +660,17 @@ namespace
 		};
 
 		// Build an export table entry for the given compartment.
-		auto buildExportEntry = [&](const auto &compartment) {
-			auto exportEntry     = build(compartment.exportTable, entry.address)
-			                         .template cast<ExportEntry>();
+		auto buildExportEntry = [&](const auto &compartment) -> void * {
+			auto exportEntry =
+			  build_export_entry_raw(compartment, entry.address);
+
 			auto interruptStatus = exportEntry->interrupt_status();
 			Debug::Invariant((interruptStatus == InterruptStatus::Enabled) ||
 			                   (interruptStatus == InterruptStatus::Disabled),
 			                 "Functions exported from compartments must have "
 			                 "an explicit interrupt posture");
 
-			exportEntry.without_permissions(Permission::Store);
-
-			return exportEntry.seal(exportSealingKey);
+			return import_compartment_call(exportEntry);
 		};
 
 		// If the low bit is 1, then this is either an MMIO region or direct
@@ -664,18 +682,24 @@ namespace
 		{
 			// Clear the low bit to give the real address.
 			auto possibleLibcall = entry.address & ~1U;
+
 			// Helper to create the target of a library call.
-			auto createLibCall = [&](Capability<void> pcc) {
-				// Libcall export table entries are just sentry capabilities to
-				// the real target.  We need to get the address and interrupt
-				// status of the function from the target's export table and
-				// then construct a sentry of the correct kind derived from the
-				// compartment's PCC.
-				auto ent = build<ExportEntry>(possibleLibcall);
-				pcc.address() += ent->functionStart;
-				return seal_entry(pcc, ent->interrupt_status());
-			};
-			// If this is a libcall, set it up
+			auto createLibCall =
+			  [&]<const PermissionSet Permissions = UserPccPermissions>(
+			    auto &compartment) {
+				  // Libcall import table entries are just sentry capabilities
+				  // to the real target.  We need to get the address and
+				  // interrupt status of the function from the target's export
+				  // table and then construct a sentry of the correct kind
+				  // derived from the compartment's PCC.
+				  auto ent =
+				    build_export_entry_raw(compartment, possibleLibcall);
+
+				  auto pcc = build_pcc<Permissions>(compartment);
+				  pcc.address() += ent->functionStart;
+				  return seal_entry(pcc, ent->interrupt_status());
+			  };
+
 			for (auto &lib : image.libraries())
 			{
 				if (contains<ExportEntry>(lib.exportTable, possibleLibcall))
@@ -690,9 +714,10 @@ namespace
 					// Library export tables are not used after the loader has
 					// run; our linker script places them to the end of the
 					// image, which we make available for the heap.
-					return createLibCall(build_pcc(lib));
+					return createLibCall(lib);
 				}
 			}
+
 			for (auto &compartment : image.privilegedCompartments)
 			{
 				if (!compartment.is_privileged_library())
@@ -702,24 +727,20 @@ namespace
 				if (contains<ExportEntry>(compartment.exportTable,
 				                          possibleLibcall))
 				{
-					// TODO: Privileged library export tables should be moved
-					// to the end of the image as well.
-					return createLibCall(build_pcc(compartment));
+					return createLibCall(compartment);
 				}
 			}
+
 			// The switcher is a special case, it needs a richer set of
 			// permission (access system register) than other compartments, but
 			// is exposed as a library.
 			if (contains<ExportEntry>(image.switcher.exportTable,
 			                          possibleLibcall))
 			{
-				auto ent = build<ExportEntry>(possibleLibcall);
-				auto pcc =
-				  build<void, Root::Type::Execute, SwitcherPccPermissions>(
-				    image.switcher.code);
-				pcc.address() += ent->functionStart;
-				return seal_entry(pcc, ent->interrupt_status());
+				return createLibCall
+				  .template operator()<SwitcherPccPermissions>(image.switcher);
 			}
+
 			// We also use the library calling convention for local callbacks,
 			// so see if this points to our own export table.
 			if (contains<ExportEntry>(sourceCompartment.exportTable,
@@ -733,78 +754,76 @@ namespace
 					  possibleLibcall);
 				}
 
-				return createLibCall(build_pcc(sourceCompartment));
+				return createLibCall(sourceCompartment);
 			}
+
 			// Otherwise this is an MMIO space entry (we allow byte-granularity
 			// delegation of MMIO objects, so a low bit of 1 might be a
 			// coincidence).
 			return buildMMIO();
 		}
 
+		if (contains(
+		      sourceCompartment.sealedObjects, entry.address, entry.size()))
 		{
-			if (contains(
-			      sourceCompartment.sealedObjects, entry.address, entry.size()))
+			auto sealingType =
+			  build<uint32_t,
+			        Root::Type::RWGlobal,
+			        PermissionSet{Permission::Load, Permission::Store}>(
+			    entry.address);
+			// TODO: This currently places a restriction that data memory
+			// can't be in the low 64 KiB of the address space.  That may be
+			// too restrictive. If we haven't visited this sealed object
+			// yet, then we should update its first word to point to the
+			// sealing type.
+			if (*sealingType > std::numeric_limits<
+			                     decltype(ExportEntry::functionStart)>::max())
 			{
-				auto sealingType =
-				  build<uint32_t,
-				        Root::Type::RWGlobal,
-				        PermissionSet{Permission::Load, Permission::Store}>(
-				    entry.address);
-				// TODO: This currently places a restriction that data memory
-				// can't be in the low 64 KiB of the address space.  That may be
-				// too restrictive. If we haven't visited this sealed object
-				// yet, then we should update its first word to point to the
-				// sealing type.
-				if (*sealingType >
-				    std::numeric_limits<
-				      decltype(ExportEntry::functionStart)>::max())
-				{
-					auto typeAddress = *sealingType;
-					auto findExport  = [&](auto &compartment) {
-						if (contains<ExportEntry>(compartment.exportTable,
-						                          typeAddress))
-						{
-							auto exportEntry = build<ExportEntry>(
-							  compartment.exportTable, typeAddress);
-							Debug::Invariant(
-							  exportEntry->is_sealing_type(),
-							  "Sealed object points to invalid sealing type");
-							*sealingType = exportEntry->functionStart;
-							return true;
-						}
-						return false;
-					};
-					bool found = findExport(image.allocator());
-					found |= findExport(image.scheduler());
-					for (auto &compartment : image.compartments())
+				auto typeAddress = *sealingType;
+				auto findExport  = [&](auto &compartment) {
+					if (contains<ExportEntry>(compartment.exportTable,
+					                          typeAddress))
 					{
-						if (found)
-						{
-							break;
-						}
-						found = findExport(compartment);
+						auto exportEntry =
+						  build_export_entry_raw(compartment, typeAddress);
+						Debug::Invariant(
+						  exportEntry->is_sealing_type(),
+						  "Sealed object points to invalid sealing type");
+						*sealingType = exportEntry->functionStart;
+						return true;
 					}
-					Debug::Invariant(*sealingType != typeAddress,
-					                 "Invalid sealed object {}",
-					                 typeAddress);
+					return false;
+				};
+				bool found = findExport(image.allocator());
+				found |= findExport(image.scheduler());
+				for (auto &compartment : image.compartments())
+				{
+					if (found)
+					{
+						break;
+					}
+					found = findExport(compartment);
 				}
-				Debug::Invariant(
-				  (entry.address & 0x7) == 0,
-				  "Sealed objects must be 8-byte aligned, address {} is not",
-				  entry.address);
-				// Seal with the static token sealing key
-				Capability object = build(entry.address, entry.size());
-				// The address of the sealed object is the start of the object,
-				// not the header
-				object.address() += sizeof(TokenObjectHeader);
-				// Set all user-defined permissions.  These may be explicitly
-				// reduced for imported objects in a later version.
-				object.address() += 7;
-				Capability sealedObject =
-				  object.seal(build<void, Root::Type::Seal>(StaticToken, 1));
-				Debug::log("Static sealed object: {}", sealedObject);
-				return sealedObject;
+				Debug::Invariant(*sealingType != typeAddress,
+				                 "Invalid sealed object {}",
+				                 typeAddress);
 			}
+			Debug::Invariant(
+			  (entry.address & 0x7) == 0,
+			  "Sealed objects must be 8-byte aligned, address {} is not",
+			  entry.address);
+			// Seal with the static token sealing key
+			Capability object = build(entry.address, entry.size());
+			// The address of the sealed object is the start of the object,
+			// not the header
+			object.address() += sizeof(TokenObjectHeader);
+			// Set all user-defined permissions.  These may be explicitly
+			// reduced for imported objects in a later version.
+			object.address() += 7;
+			Capability sealedObject =
+			  object.seal(build<void, Root::Type::Seal>(StaticToken, 1));
+			Debug::log("Static sealed object: {}", sealedObject);
+			return sealedObject;
 		}
 
 		for (auto &compartment : image.privilegedCompartments)
@@ -870,9 +889,9 @@ namespace
 			{
 				continue;
 			}
+
 			// Build an export table entry for the given compartment.
-			auto exportEntry =
-			  build<ExportEntry>(compartment.exportTable, importAddr);
+			auto exportEntry = build_export_entry_raw(compartment, importAddr);
 
 			// If the export entry isn't a sealing type, this is not a
 			// reference to a sealing capability.
@@ -880,10 +899,12 @@ namespace
 			{
 				continue;
 			}
+
 			Debug::Invariant(exportEntry->functionStart == 0,
 			                 "Two import entries point to the same export "
 			                 "entry for a sealing key {}",
 			                 exportEntry);
+
 			// Allocate a new sealing key type.
 			exportEntry->functionStart = allocate_static_sealing_key();
 			Debug::log("Creating sealing key {}", exportEntry->functionStart);
@@ -1337,9 +1358,9 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	// Despite being exposed as a normal export, we still build the sentry by
 	// hand and, at the moment, ignore its IRQ disposition flags in favor of
 	// hardcoding the value here.
-	auto switcherEntry =
-	  build<ExportEntry>(imgHdr.switcher.exportTable.start() + 20,
-	                     imgHdr.switcher.exportTable.size());
+	auto switcherEntry = build<ExportEntry>(
+	  imgHdr.switcher.exportTable.start() + ExportTableHeaderSize,
+	  imgHdr.switcher.exportTable.size());
 	Debug::log("Switcher exports: {}", switcherEntry);
 	switcherPCC.address() = switcherPCC.base() + switcherEntry->functionStart;
 	Debug::log("Setting compartment switcher entry: {}", switcherPCC);
@@ -1464,17 +1485,58 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 		populate_imports(imgHdr, compartment, switcherPCC);
 	}
 
-	Debug::log("Initialisers: {}--{}",
-	           imgHdr.initialisers.start(),
-	           imgHdr.initialisers.end());
-	auto importEntryRange = build_range<ImportEntry>(imgHdr.initialisers);
-	ret.initialiserList   = importEntryRange.begin();
-	for (auto &importEntries : importEntryRange)
 	{
-		Debug::log("Initialiser import: {}", &importEntries);
-		Debug::log("Initialiser import: {}", importEntries.address);
-		*reinterpret_cast<void **>(&importEntries) =
-		  find_export_entry_point(imgHdr, importEntries);
+		auto findInitialiser =
+		  [&](ImportEntry &entry) -> ImportedCompartmentCall {
+			auto found =
+			  [&entry](const auto &compartment) -> ImportedCompartmentCall {
+				auto exportEntry =
+				  build_export_entry_raw(compartment, entry.address);
+
+				auto interruptStatus = exportEntry->interrupt_status();
+				Debug::Invariant(
+				  (interruptStatus == InterruptStatus::Disabled),
+				  "Initialisation functions must have interrupts disabled");
+				Debug::Invariant(exportEntry->argument_register_count() == 0,
+				                 "Exported initialiser must have 0 arguments");
+
+				return import_compartment_call(exportEntry);
+			};
+
+			for (auto &compartment : imgHdr.privilegedCompartments)
+			{
+				if (contains<ExportEntry>(compartment.exportTable,
+				                          entry.address))
+				{
+					return found(compartment);
+				}
+			}
+
+			for (auto &compartment : imgHdr.compartments())
+			{
+				if (contains<ExportEntry>(compartment.exportTable,
+				                          entry.address))
+				{
+					return found(compartment);
+				}
+			}
+			Debug::Invariant(false, "Invalid initialiser: {}", entry.address);
+			return nullptr;
+		};
+
+		Debug::log("Initialisers: {}--{}",
+		           imgHdr.initialisers.start(),
+		           imgHdr.initialisers.end());
+		auto importEntryRange = build_range<ImportEntry>(imgHdr.initialisers);
+		ret.initialiserList   = importEntryRange.begin();
+		for (auto &importEntry : importEntryRange)
+		{
+			Debug::log("Initialiser import: {}", &importEntry);
+			Debug::log("Initialiser import: {}", importEntry.address);
+
+			*reinterpret_cast<ImportedCompartmentCall *>(&importEntry) =
+			  findInitialiser(importEntry);
+		}
 	}
 
 	Debug::log("Creating boot threads\n");
