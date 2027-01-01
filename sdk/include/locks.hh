@@ -425,7 +425,11 @@ class LockGuard
 	}
 
 	/**
-	 * Drop and reacquire the lock around a yield
+	 * Drop and reacquire the lock around a `thread_sleep`.
+	 *
+	 * Returns 0 on success, -ETIMEDOUT if the lock could not be `try_lock`
+	 * re-acquired after sleeping, or any other negative return from
+	 * `thread_sleep`.
 	 */
 	int yield(TimeoutArgument t, uint32_t ticks = 1)
 	{
@@ -439,7 +443,7 @@ class LockGuard
 
 		t.elapse_from(smallSleep);
 
-		return try_lock(t);
+		return try_lock(t) ? 0 : -ETIMEDOUT;
 	}
 };
 
