@@ -938,6 +938,16 @@ namespace
 		TEST_EQUAL(heap_free(SECOND_HEAP, ptr), 0, "First free failed");
 		debug_log("After free 1, quota left: {}",
 		          heap_quota_remaining(SECOND_HEAP));
+		// Test double freeing of a lifetime-extended pointer.  This should
+		// report the double free.
+		TEST(Capability{ptr}.is_valid_temporal(),
+		     "Pointer in hazard slot was freed: {}",
+		     ptr);
+		TEST(heap_free(SECOND_HEAP, ptr) != 0,
+		     "Double free succeeded when it should fail");
+		TEST_EQUAL(heap_claim(SECOND_HEAP, ptr),
+		           -ENOMEM,
+		           "Claiming a deallocated object should fail");
 		TEST_EQUAL(heap_free(SECOND_HEAP, ptr2), 0, "Second free failed");
 		debug_log("After free 2, quota left: {}",
 		          heap_quota_remaining(SECOND_HEAP));
@@ -958,13 +968,6 @@ namespace
 		     "After alloc and free from {}-byte quota, {} bytes left",
 		     SECOND_HEAP_QUOTA,
 		     quotaLeft);
-		// Try to claim the buffer. This should succeed since there is
-		// still an ephemeral claim on it.
-		ssize_t claimSize = heap_claim(MALLOC_CAPABILITY, ptr2);
-		TEST((allocSize <= claimSize),
-		     "{}-byte allocation claimed as {} bytes",
-		     allocSize,
-		     claimSize);
 		// Stop the async and sleep until it is gone. When the async is
 		// freed, the allocator is called, causing it to release the
 		// ephemeral claims and truly free `ptr`. At this stage calling
@@ -984,24 +987,13 @@ namespace
 		     "Double-frees changed {}-byte quota to {} bytes",
 		     SECOND_HEAP_QUOTA,
 		     quotaLeft);
-		// Now `ptr` should be invalid, but `ptr2` should remain valid
-		// since it still has a claim on it.
+		// Now `ptr` and `ptr2` should be invalid
 		TEST(!Capability{ptr}.is_valid_temporal(),
 		     "Pointer was not freed: {}",
 		     ptr);
-		TEST(
-		  Capability{ptr2}.is_valid_temporal(), "Pointer was freed: {}", ptr2);
-		// Release the claim on `ptr2`.
-		debug_log("Before freeing, quota left: {}",
-		          heap_quota_remaining(MALLOC_CAPABILITY));
-		TEST_EQUAL(
-		  heap_free(MALLOC_CAPABILITY, ptr2), 0, "Releasing the claim failed");
-		debug_log("After releasing the claim, quota left: {}",
-		          heap_quota_remaining(MALLOC_CAPABILITY));
-		// Now the allocation should be invalid and the quota refunded.
 		TEST(!Capability{ptr2}.is_valid_temporal(),
-		     "Pointer in hazard slot was freed: {}",
-		     ptr);
+		     "Pointer was not freed: {}",
+		     ptr2);
 		quotaLeft = heap_quota_remaining(MALLOC_CAPABILITY);
 		TEST(quotaLeft == MALLOC_QUOTA,
 		     "The concurrent claim changed {}-byte quota to {} bytes",

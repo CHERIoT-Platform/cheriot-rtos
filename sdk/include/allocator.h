@@ -131,14 +131,18 @@ int __cheri_compartment("allocator")
  * provided by the first argument until a corresponding call to `heap_free`.
  * Note that this can be used with interior pointers.
  *
+ * This API does not permit resurrection.  If an object is kept alive only by
+ * ephemeral claims, calling `heap_claim` will fail.
+ *
  * This will return the size of the allocation claimed on success (which may be
  * larger than the size requested in the original `heap_allocate` call; see its
  * documentation for more information).
  *
  * Returns `-EPERM` if `heapCapability` does not have permission to perform this
- * claim, `-ENOMEM` if the provided quota is too small to accomodate the claim,
- * and `-EINVAL` if `pointer` is not a valid pointer into a live heap
- * allocation.
+ * claim, `-ENOMEM` if the provided quota is too small to accomodate the claim
+ * or the object is kept alive only by ephemeral claims and so cannot be
+ * resurrected, and `-EINVAL` if `pointer` is not a valid pointer into a live
+ * heap allocation.
  *
  * Similarly to `heap_allocate`, `-ENOTENOUGHSTACK` may be returned if the
  * stack is insufficiently large to run the function. See `heap_allocate`.

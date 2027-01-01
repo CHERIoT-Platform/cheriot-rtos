@@ -1349,12 +1349,12 @@ class MState
 	 * This must be called in between `hazard_list_begin` and the guard that
 	 * `hazard_list_begin` returns going out of scope.
 	 *
-	 * Returns true if `skip` is found in the list, false otherwise.
+	 * Returns true if `search` is found in the list, false otherwise.
 	 */
-	bool hazard_pointers_recheck(Capability<void> skip = nullptr)
+	bool hazard_pointers_recheck(Capability<void> search = nullptr)
 	{
-		size_t insert            = 0;
-		bool   foundSkippedValue = false;
+		size_t insert             = 0;
+		bool   foundSearchedValue = false;
 		for (size_t i = 0; i < hazardQuarantineOccupancy; i++)
 		{
 			Capability ptr = hazardQuarantine[i];
@@ -1364,10 +1364,9 @@ class MState
 			}
 			else
 			{
-				if (ptr == skip)
+				if (ptr == search)
 				{
-					foundSkippedValue = true;
-					continue;
+					foundSearchedValue = true;
 				}
 				// Re-derive a pointer to the chunk.
 				Capability heap{heapStart};
@@ -1393,7 +1392,7 @@ class MState
 			}
 		}
 		hazardQuarantineOccupancy = insert;
-		return foundSkippedValue;
+		return foundSearchedValue;
 	}
 
 	/**
@@ -1409,8 +1408,6 @@ class MState
 		// address that we're looking at to the base of the requested
 		// capability.
 		Capability mem{chunk.body()};
-
-		bool isDoubleFree = false;
 
 		if (__predict_false(skipHazardCheck))
 		{
@@ -1431,16 +1428,20 @@ class MState
 
 			// Free any objects whose lifetimes were extended by hazards,
 			// skipping freeing this one to avoid a double free.
-			// Track if we're freeing an object that has already been freed but
-			// is kept alive by a hazard pointer.
-			isDoubleFree = hazard_pointers_recheck(bounded);
+			// If this is already on the hazard-quarantine list then it is
+			// already freed and its lifetime was extended by a hazard pointer.
+			// Return indicating a double free.
+			if (hazard_pointers_recheck(bounded))
+			{
+				return -EINVAL;
+			}
 
 			// If this object is on a live hazard list, capture it and don't
 			// free yet.
 			if (hazard_pointer_check(bounded))
 			{
 				hazard_quarantine_add(bounded);
-				return isDoubleFree ? -EINVAL : 0;
+				return 0;
 			}
 			if (!bounded.is_valid())
 			{
@@ -1582,7 +1583,7 @@ class MState
 		mspace_qtbin_deqn(3);
 		mspace_bg_revoker_kick();
 
-		return isDoubleFree ? -EINVAL : 0;
+		return 0;
 	}
 
 	/**
