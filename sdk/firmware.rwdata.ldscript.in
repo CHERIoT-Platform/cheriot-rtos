@@ -105,11 +105,40 @@ __cap_relocs :
 {
     __compart_headers = .;
 
+    # ImgHdr::pccsRange: a ImgHdr::BigAddressRange into which all PCCs point
+    LONG(__compart_pccs);
+    LONG(__compart_pccs_end);
+
+    # ImgHdr::cgpsRange: a ImgHdr::BigAddressRange into which all CGPs point
+    LONG(__compart_cgps);
+    LONG(__compart_cgps_end);
+
     # ImgHdr::capRelocs: a ImgHdr::ShiftedAddressRange<2> containing
     # image-spanning capability relocation records (CapReloc).
     LONG(ADDR(__cap_relocs));
     ASSERT((SIZEOF(__cap_relocs) % 4) == 0, "Caprelocs oddly sized");
     SHORT(SIZEOF(__cap_relocs) / 4);
+
+    # ImgHdr::heapArenaRange: a ImgHdr::BigAddressRange containing the location
+    # and size of the heap allocator's arena.
+    LONG(__export_mem_heap);
+    LONG(__export_mem_heap_end);
+
+    # ImgHdr::revocationScanRange: a ImgHdr::BigAddressRange containing the
+    # region swept by the revoker.  The loader uses this only when the
+    # application is linked against the software revoker implementation, but
+    # it's not harmful to have in general.
+    LONG(__revoker_scan_start);
+    LONG(__export_mem_heap_end);
+
+    # ImgHdr::mmiosRange: a ImgHdr::BigAddressRange containing all MMIO devices
+    LONG(__mmio_region_start);
+    LONG(__mmio_region_end);
+
+    # ImgHdr::staticSharedObjectsRange: a ImgHdr::BigAddressRange containing all
+    # static shared objects
+    LONG(__shared_objects_start);
+    LONG(__shared_objects_end);
 
     # ImgHdr::switcher
     */cheriot.switcher.o(.cheriot_compartment_header);
@@ -240,6 +269,9 @@ __cap_relocs :
     __compart_headers_end = .;
 }
 __compart_headers_size = __compart_headers_end - __compart_headers;
+
+ASSERT(__ordinary_compartment_headers_end == .thread_config_start,
+  "Thread config does not immediately follow ordinary compartment headers")
 
 # These (code and data) need to be kept in separate sections, since the linker
 # resolves relocations as PCC- or CGP-relative based on the flags of the output

@@ -30,3 +30,13 @@ struct ThreadLoaderInfo
 	/// Thread priority. The higher the more prioritised.
 	uint16_t priority;
 };
+
+/**
+ * The loader needs to look up designated exports in the switcher compartment.
+ * It does so by index and so must agree with us on what those indices are.
+ */
+enum SchedulerIndexedExports
+{
+	SchedulerEntry = 0,
+	ExceptionEntry = 1,
+};

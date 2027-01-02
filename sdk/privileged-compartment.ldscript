@@ -14,13 +14,25 @@ SECTIONS
 		SHORT(DEFINED(compartment_error_handler) ? compartment_error_handler : 0xffff);
 		# The stackless compartment error handler, if it is defined.
 		SHORT(DEFINED(compartment_error_handler_stackless) ? compartment_error_handler_stackless : 0xffff);
-		# Array of compartment exports
+
+		# Allow privileged compartments to have manually coded exports at known
+		# offsets.  Preferrably, use consecutive "priority" labels and emit
+		# exactly one export entry into each section matched here.
+		*(SORT_BY_INIT_PRIORITY(.indexed_compartment_exports.*));
+
+		# Array of compartment exports (usually, from the compiler)
 		*(.compartment_exports .compartment_exports.*);
 	}
 	# Reserve space at the start for privileged compartments that need special sealing keys.
 	.compartment_sealing_keys : ALIGN(8)
 	{
 		# Start of the compartment's PCC region
+		#
+		# This relies on the processing in sdk/firmware.rocode.ldscript.in to
+		# ensure that this section immediately preceeds the import table!  The
+		# loader knows how many (and which) (un)sealing keys exist in each of
+		# the privileged compartments it processes.  There is no mechanism for
+		# compartments to ask for these!
 		HIDDEN(__compartment_pcc_start = .);
 		# The sealing keys for this compartment is before the import table, if they exist
 		*(.sealing_key1*)

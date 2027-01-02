@@ -152,8 +152,4 @@ namespace
 		}
 	};
 
-	__BEGIN_DECLS
-	void exception_entry_asm(void);
-	__END_DECLS
-
 } // namespace

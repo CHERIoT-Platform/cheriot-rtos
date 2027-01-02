@@ -26,7 +26,7 @@ namespace loader
 		/**
 		 * Returns true if this is a function pointer, false otherwise.
 		 */
-		bool is_function()
+		[[nodiscard]] bool is_function() const
 		{
 			constexpr size_t FunctionBit = 0x80000000;
 			return flags & FunctionBit;
@@ -357,9 +357,88 @@ namespace loader
 		              "ShiftedAddressRange should be an address range");
 
 		/**
+		 * Helper for encapsulating an address range of large or oddly-sized
+		 * lenthgs.
+		 */
+		struct __packed BigAddressRange
+		{
+			/**
+			 * Start address.
+			 */
+			ptraddr_t startAddress;
+
+			/**
+			 * End address.
+			 */
+			ptraddr_t endAddress;
+
+			/**
+			 * Returns the start address.
+			 */
+			[[nodiscard]] ptraddr_t start() const
+			{
+				return startAddress;
+			}
+
+			/**
+			 * Returns the size as a 32-bit value.
+			 */
+			[[nodiscard]] size_t size() const
+			{
+				return endAddress - startAddress;
+			}
+
+			/**
+			 * Returns the end address.
+			 */
+			[[nodiscard]] ptraddr_t end() const
+			{
+				return endAddress;
+			}
+		};
+
+		static_assert(IsAddressRange<BigAddressRange>,
+		              "BigAddressRange should be an address range");
+
+		/**
+		 * Program code range (all compartment and library PCCs).
+		 */
+		BigAddressRange pccsRange;
+
+		/**
+		 * Program mutable data range (all compartment GDCs).
+		 */
+		BigAddressRange gdcsRange;
+
+		/**
 		 * Image-spanning capability relocation records
 		 */
 		ShiftedAddressRange<2> capRelocs;
+
+		/**
+		 * Heap allocator areana range
+		 */
+		BigAddressRange heapArenaRange;
+
+		/**
+		 * Range of addresses swept by the revoker
+		 */
+		BigAddressRange revokerSweepRange;
+
+		/**
+		 * The range of MMIO devices.  Import table entries may point outside
+		 * compartment export entries if their addresses are within this range;
+		 * this is what enables the MMIO_CAPABILITY primitives.
+		 */
+		BigAddressRange mmiosRange;
+
+		/**
+		 * The range of statically-allocated shared objects.  Import table
+		 * entries may point outside compartment export entries if their
+		 * addresses are within this range; this is what enables the
+		 * SHARED_OBJECT primitives.
+		 */
+		BigAddressRange staticSharedObjectsRange;
 
 		/**
 		 * The header for the switcher.  This is not a full compartment, it has
@@ -529,15 +608,12 @@ namespace loader
 			{
 				/// The scheduler
 				Scheduler,
-				/// The memory allocator
+				/// The memory allocator, if any.
 				Allocator,
 				/// The fast token unsealer
 				TokenLibrary,
-#ifdef SOFTWARE_REVOKER
-				/// The software revoker.  This privileged compartment is
-				/// optional.
+				/// The software revoker implementation, if any.
 				SoftwareRevoker,
-#endif
 				/// The number of privileged compartments.
 				PrivilegedCompartmentCount
 			};
@@ -557,7 +633,8 @@ namespace loader
 			}
 
 			/**
-			 * Returns a reference to the allocator's header.
+			 * Returns a reference to the allocator's header.  The code size
+			 * will be zero if there is no such compartment in the application.
 			 */
 			[[nodiscard]] const PrivilegedCompartment &allocator() const
 			{
@@ -572,18 +649,15 @@ namespace loader
 				return compartments[TokenLibrary];
 			}
 
-#ifdef SOFTWARE_REVOKER
 			/**
-			 * Returns a reference to the software revoker's header.
-			 *
-			 * The software revoker may not exist in a firmware image, this
-			 * method will be hidden at compile time if this is the case.
+			 * Returns a reference to the software revoker's header.  The code
+			 * size will be zero if there is no such compartment in the
+			 * application.
 			 */
 			[[nodiscard]] const PrivilegedCompartment &software_revoker() const
 			{
 				return compartments[SoftwareRevoker];
 			}
-#endif
 
 			/**
 			 * Returns an iterator for privileged compartments.
@@ -1044,7 +1118,7 @@ namespace loader
 	 *
 	 * This is followed by an array of `ExportEntry`.
 	 */
-	struct ExportTable
+	struct ExportTableHeader
 	{
 		/**
 		 * The compartment's $pcc.
@@ -1081,6 +1155,20 @@ namespace loader
 		 */
 		uint16_t errorHandlerStackless;
 	};
+
+	/**
+	 * The size of all fields in an ExportTableHeader.
+	 *
+	 * Marking the structure as __packed triggers warnings since it contains
+	 * capablities, and leaving it unmarked introduces some padding that isn't
+	 * actually present in the tables generated in our linker script.
+	 */
+	static constexpr size_t ExportTableHeaderSize = 20;
+
+	// It's not quite what we mean, but it captures what's going on
+	static_assert(ExportTableHeaderSize ==
+	              offsetof(ExportTableHeader, errorHandlerStackless) +
+	                sizeof(ExportTableHeader::errorHandlerStackless));
 
 	/**
 	 * The interrupt status for a called function.
@@ -1172,7 +1260,7 @@ namespace loader
 		/**
 		 * Returns the interrupt status for this entry.
 		 */
-		InterruptStatus interrupt_status()
+		[[nodiscard]] InterruptStatus interrupt_status() const
 		{
 			uint8_t status =
 			  (flags & InterruptStatusMask) >> InterruptStatusShift;
@@ -1182,7 +1270,7 @@ namespace loader
 		/**
 		 * Returns the number of argument registers.
 		 */
-		unsigned argument_register_count()
+		[[nodiscard]] unsigned argument_register_count() const
 		{
 			// The low three bits are the number of registers to preserve.
 			return flags & 0x7;
@@ -1191,7 +1279,7 @@ namespace loader
 		/**
 		 * Returns true if this export table entry is a static sealing type.
 		 */
-		bool is_sealing_type()
+		[[nodiscard]] bool is_sealing_type() const
 		{
 			return (flags & SealingTypeEntry);
 		}

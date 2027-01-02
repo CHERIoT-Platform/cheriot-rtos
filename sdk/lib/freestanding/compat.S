@@ -21,7 +21,7 @@
 	.byte 0
 	// Flags, only interrupt state is used for library exports, 0 is inherited
 	.byte \flags
-	.size __library_export_libcalls_\export_function_name, 40
+	.size __library_export_libcalls_\export_function_name, 4
 	.previous
 .endm
 

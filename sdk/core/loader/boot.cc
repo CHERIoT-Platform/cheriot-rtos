@@ -253,6 +253,37 @@ namespace
 	}
 
 	/**
+	 * Build a capability to an export entry by index.  This is surely useful
+	 * only with privileged compartments using indexed exports.
+	 *
+	 * Set `IncludeHeader` true (the default) if there's need to keep the header
+	 * in bounds (say, this is being exported to the loaded application for use
+	 * as a cross-compartment call).
+	 */
+	template<bool IncludeTable = true>
+	auto build_indexed_export_entry(auto &&compartment, size_t index)
+	    requires(IsAddressRange<decltype(compartment.exportTable)>)
+	{
+		auto table = compartment.exportTable;
+
+		Capability<const ExportEntry, false> res;
+		auto                                 entryAddress =
+		  table.start() + ExportTableHeaderSize + index * sizeof(ExportEntry);
+
+		if constexpr (IncludeTable)
+		{
+			res = build<const ExportEntry>(table, entryAddress);
+		}
+		else
+		{
+			res = build<const ExportEntry>(entryAddress);
+		}
+
+		res.without_permissions(Permission::Store);
+		return res;
+	}
+
+	/**
 	 * Build the PCC for a compartment.  Permissions can be overridden for more
 	 * / less privilege compartments.
 	 */
@@ -372,6 +403,19 @@ namespace
 	}
 
 	/**
+	 * Helper to determine whether a range is completely contained within
+	 * another range.
+	 */
+	bool contains(const auto &rangeSuper, const auto &rangeSub)
+	    requires(IsAddressRange<decltype(rangeSuper)> &&
+		         IsAddressRange<decltype(rangeSub)>)
+	{
+		return (rangeSuper.start() <= rangeSub.start()) &&
+		       (rangeSuper.start() + rangeSuper.size() >=
+		        rangeSub.start() + rangeSub.size());
+	}
+
+	/**
 	 * Helper to determine whether an address is within a range.  The template
 	 * parameter specifies the type that the object is expected to be.  The
 	 * object must be completely contained within the range.
@@ -462,7 +506,7 @@ namespace
 	{
 		// Helper to construct a writeable pointer to an export table.
 		auto getExportTableHeader = [](const auto &range) {
-			auto header = build<ExportTable>(range);
+			auto header = build<ExportTableHeader>(range);
 			Debug::Invariant(((header.address()) & 0x7) == 0,
 			                 "Export table {} is not capability aligned\n",
 			                 header);
@@ -565,9 +609,8 @@ namespace
 			{
 				if (&sourceCompartment == &image.allocator())
 				{
-					if (entry.address == LA_ABS(__export_mem_heap) &&
-					    (entry.size() == (LA_ABS(__export_mem_heap_end) -
-					                      LA_ABS(__export_mem_heap))))
+					if ((entry.address == image.heapArenaRange.start()) &&
+					    (entry.size() == image.heapArenaRange.size()))
 					{
 						ptraddr_t end = entry.address + entry.size();
 						Debug::log(
@@ -614,19 +657,17 @@ namespace
 			// way of setting up shared objects), allow the hazard-pointer
 			// region and hazard epoch to be excluded from this test.
 			Debug::Invariant(
-			  ((entry.address >= LA_ABS(__mmio_region_start)) &&
-			   (entry.address + entry.size() <= LA_ABS(__mmio_region_end))) ||
-			    ((entry.address >= LA_ABS(__shared_objects_start)) &&
-				 (entry.address + entry.size() <=
-				  LA_ABS(__shared_objects_end))),
-			  "{}--{} is not in the MMIO range ({}--{}) or the shared object "
-			  "range ({}--{})",
+			  contains(image.mmiosRange, entry.address, entry.size()) ||
+			    contains(
+			      image.staticSharedObjectsRange, entry.address, entry.size()),
+			  "{}--{} is not in the MMIO range ({}+{}) or the shared object "
+			  "range ({}+{})",
 			  entry.address,
 			  entry.address + entry.size(),
-			  LA_ABS(__mmio_region_start),
-			  LA_ABS(__mmio_region_end),
-			  LA_ABS(__shared_objects_start),
-			  LA_ABS(__shared_objects_end));
+			  image.mmiosRange.start(),
+			  image.mmiosRange.size(),
+			  image.staticSharedObjectsRange.start(),
+			  image.staticSharedObjectsRange.size());
 
 			auto ret = build(entry.address, entry.size());
 			// Remove any permissions that shouldn't be held here.
@@ -741,70 +782,67 @@ namespace
 			return buildMMIO();
 		}
 
+		if (contains(
+		      sourceCompartment.sealedObjects, entry.address, entry.size()))
 		{
-			if (contains(
-			      sourceCompartment.sealedObjects, entry.address, entry.size()))
+			auto sealingType =
+			  build<uint32_t,
+			        Root::Type::RWGlobal,
+			        PermissionSet{Permission::Load, Permission::Store}>(
+			    entry.address);
+			// TODO: This currently places a restriction that data memory
+			// can't be in the low 64 KiB of the address space.  That may be
+			// too restrictive. If we haven't visited this sealed object
+			// yet, then we should update its first word to point to the
+			// sealing type.
+			if (*sealingType > std::numeric_limits<
+			                     decltype(ExportEntry::functionStart)>::max())
 			{
-				auto sealingType =
-				  build<uint32_t,
-				        Root::Type::RWGlobal,
-				        PermissionSet{Permission::Load, Permission::Store}>(
-				    entry.address);
-				// TODO: This currently places a restriction that data memory
-				// can't be in the low 64 KiB of the address space.  That may be
-				// too restrictive. If we haven't visited this sealed object
-				// yet, then we should update its first word to point to the
-				// sealing type.
-				if (*sealingType >
-				    std::numeric_limits<
-				      decltype(ExportEntry::functionStart)>::max())
-				{
-					auto typeAddress = *sealingType;
-					auto findExport  = [&](auto &compartment) {
-						if (contains<ExportEntry>(compartment.exportTable,
-						                          typeAddress))
-						{
-							auto exportEntry = build<ExportEntry>(
-							  compartment.exportTable, typeAddress);
-							Debug::Invariant(
-							  exportEntry->is_sealing_type(),
-							  "Sealed object points to invalid sealing type");
-							*sealingType = exportEntry->functionStart;
-							return true;
-						}
-						return false;
-					};
-					bool found = findExport(image.allocator());
-					found |= findExport(image.scheduler());
-					for (auto &compartment : image.compartments())
+				auto typeAddress = *sealingType;
+				auto findExport  = [&](auto &compartment) {
+					if (contains<ExportEntry>(compartment.exportTable,
+					                          typeAddress))
 					{
-						if (found)
-						{
-							break;
-						}
-						found = findExport(compartment);
+						auto exportEntry = build<ExportEntry>(
+						  compartment.exportTable, typeAddress);
+						Debug::Invariant(
+						  exportEntry->is_sealing_type(),
+						  "Sealed object points to invalid sealing type");
+						*sealingType = exportEntry->functionStart;
+						return true;
 					}
-					Debug::Invariant(*sealingType != typeAddress,
-					                 "Invalid sealed object {}",
-					                 typeAddress);
+					return false;
+				};
+				bool found = findExport(image.allocator());
+				found |= findExport(image.scheduler());
+				for (auto &compartment : image.compartments())
+				{
+					if (found)
+					{
+						break;
+					}
+					found = findExport(compartment);
 				}
-				Debug::Invariant(
-				  (entry.address & 0x7) == 0,
-				  "Sealed objects must be 8-byte aligned, address {} is not",
-				  entry.address);
-				// Seal with the static token sealing key
-				Capability object = build(entry.address, entry.size());
-				// The address of the sealed object is the start of the object,
-				// not the header
-				object.address() += sizeof(TokenObjectHeader);
-				// Set all user-defined permissions.  These may be explicitly
-				// reduced for imported objects in a later version.
-				object.address() += 7;
-				Capability sealedObject =
-				  object.seal(build<void, Root::Type::Seal>(StaticToken, 1));
-				Debug::log("Static sealed object: {}", sealedObject);
-				return sealedObject;
+				Debug::Invariant(*sealingType != typeAddress,
+				                 "Invalid sealed object {}",
+				                 typeAddress);
 			}
+			Debug::Invariant(
+			  (entry.address & 0x7) == 0,
+			  "Sealed objects must be 8-byte aligned, address {} is not",
+			  entry.address);
+			// Seal with the static token sealing key
+			Capability object = build(entry.address, entry.size());
+			// The address of the sealed object is the start of the object,
+			// not the header
+			object.address() += sizeof(TokenObjectHeader);
+			// Set all user-defined permissions.  These may be explicitly
+			// reduced for imported objects in a later version.
+			object.address() += 7;
+			Capability sealedObject =
+			  object.seal(build<void, Root::Type::Seal>(StaticToken, 1));
+			Debug::log("Static sealed object: {}", sealedObject);
+			return sealedObject;
 		}
 
 		for (auto &compartment : image.privilegedCompartments)
@@ -938,10 +976,7 @@ namespace
 	 */
 	void boot_threads_create(const ImgHdr &image, ThreadLoaderInfo *threadInfo)
 	{
-		// Two hazard pointers per thread.  More makes free slow, fewer is hard
-		// to use.
-		static constexpr size_t HazardPointersPerThread = 2;
-		Capability<void *>      hazardPointers =
+		Capability<void *> hazardPointers =
 		  build<void *,
 		        Root::Type::RWGlobal,
 		        PermissionSet{Permission::Store,
@@ -1108,7 +1143,6 @@ namespace
 		// Find the library compartment that contains an address in its code or
 		// data section.
 		auto findCompartment = [&](ptraddr_t address) -> auto & {
-			Debug::log("Capreloc address is {}", address);
 			for (auto &compartment : image.libraries_and_compartments())
 			{
 				if (contains(compartment.code, address) ||
@@ -1124,7 +1158,7 @@ namespace
 		Debug::log("Populating cap relocs the insecure way {} + {}",
 		           capRelocsSection.start(),
 		           capRelocsSection.size());
-		for (auto &reloc : build_range<CapReloc, false>(capRelocsSection))
+		for (const auto &reloc : build_range<CapReloc, false>(capRelocsSection))
 		{
 			Debug::log(
 			  "Capreloc address: {}, base: {}", reloc.addr, reloc.base);
@@ -1220,11 +1254,8 @@ namespace
 				cap.bounds().set_inexact(reloc.len);
 			}
 			cap.address() += offset;
-			Debug::log("Writing cap reloc {}\nto  {}\nPCC {}\nCGP {}",
-			           cap,
-			           location,
-			           pcc,
-			           cgp);
+			Debug::log(
+			  "Writing cap reloc to {}\nPCC {}\nCGP {}", location, pcc, cgp);
 			*location = cap;
 		}
 	}
@@ -1268,31 +1299,29 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	                 "Invalid magic field in header: {}",
 	                 imgHdr.magic);
 
-	// Do some sanity checking on the headers.
-	ptraddr_t lastCodeEnd = LA_ABS(__compart_pccs);
-	ptraddr_t lastDataEnd = LA_ABS(__compart_cgps);
+	/*
+	 * Cross-check image header: compartment and library code must be in
+	 * increasing address order within a single range.  Compartment data
+	 * similarly.
+	 */
+	ptraddr_t lastCodeEnd = imgHdr.pccsRange.start();
+	ptraddr_t lastDataEnd = imgHdr.gdcsRange.start();
 	int       i           = 0;
 	Debug::log("Checking compartments");
 	for (auto &header : imgHdr.libraries_and_compartments())
 	{
 		Debug::log("Checking compartment headers for compartment {}", i);
 		Debug::Invariant(
-		  header.code.start() >= LA_ABS(__compart_pccs),
-		  "Compartment {} PCC ({}) is before the PCC section start {}",
-		  i,
-		  header.code.start(),
-		  LA_ABS(__compart_pccs));
-		Debug::Invariant(
-		  header.code.start() + header.code.size() <=
-		    LA_ABS(__compart_pccs_end),
-		  "Compartment {} PCC ({} + {}) extends after the PCC section end {}",
+		  contains(imgHdr.pccsRange, header.code),
+		  "Compartment {} code ({}+{}) not within PCCs region ({}+{})",
 		  i,
 		  header.code.start(),
 		  header.code.size(),
-		  LA_ABS(__compart_pccs_end));
+		  imgHdr.pccsRange.start(),
+		  imgHdr.pccsRange.size());
 		Debug::Invariant(
 		  header.code.start() >= lastCodeEnd,
-		  "Compartment {} overlaps previous compartment ({} < {}",
+		  "Compartment {} overlaps previous compartment ({} < {})",
 		  i,
 		  header.code.start(),
 		  lastCodeEnd);
@@ -1300,19 +1329,13 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 		if (header.data.size() != 0)
 		{
 			Debug::Invariant(
-			  header.data.start() >= LA_ABS(__compart_cgps),
-			  "Compartment {} CGP ({}) is before the CGP section start {}",
+			  contains(imgHdr.gdcsRange, header.data),
+			  "Compartment {} data ({}+{}) not within GDCs region ({}+{})",
 			  i,
 			  header.data.start(),
-			  LA_ABS(__compart_cgps));
-			Debug::Invariant(header.data.start() + header.data.size() <=
-			                   LA_ABS(__compart_cgps_end),
-			                 "Compartment {} CGP ({} + {}) extends after the "
-			                 "CGP section end {}",
-			                 i,
-			                 header.data.start(),
-			                 header.data.size(),
-			                 LA_ABS(__compart_cgps_end));
+			  header.data.size(),
+			  imgHdr.gdcsRange.start(),
+			  imgHdr.gdcsRange.size());
 			Debug::Invariant(
 			  header.data.start() >= lastDataEnd,
 			  "Compartment {} overlaps previous compartment ({} < {}",
@@ -1337,9 +1360,9 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 	// Despite being exposed as a normal export, we still build the sentry by
 	// hand and, at the moment, ignore its IRQ disposition flags in favor of
 	// hardcoding the value here.
-	auto switcherEntry =
-	  build<ExportEntry>(imgHdr.switcher.exportTable.start() + 20,
-	                     imgHdr.switcher.exportTable.size());
+	auto switcherEntry = build<ExportEntry>(
+	  imgHdr.switcher.exportTable.start() + ExportTableHeaderSize,
+	  imgHdr.switcher.exportTable.size());
 	Debug::log("Switcher exports: {}", switcherEntry);
 	switcherPCC.address() = switcherPCC.base() + switcherEntry->functionStart;
 	Debug::log("Setting compartment switcher entry: {}", switcherPCC);
@@ -1477,111 +1500,123 @@ extern "C" void loader_entry_point(SchedulerEntryInfo &ret,
 		  find_export_entry_point(imgHdr, importEntries);
 	}
 
-	Debug::log("Creating boot threads\n");
-	Debug::log("Thread infos: {}", ret.threads);
+	Debug::log("Creating boot threads; infos at {}", ret.threads);
 	boot_threads_create(imgHdr, ret.threads);
+
 	// Provide the switcher with the capabilities for entering the scheduler.
 	void *schedulerCGP = build_cgp(imgHdr.scheduler());
-	auto  exceptionEntryOffset =
-	  build<ExportEntry>(
-	    imgHdr.scheduler().exportTable,
-	    LA_ABS(
-#if __has_extension(cheri_sealed_pointers) &&                                  \
-  !defined(CHERIOT_NO_SEALED_POINTERS)
-	      __export_scheduler__Z15exception_entryU19__sealed_capabilityP19TrustedStackGenericILj0EEjjj
-#else
-	      __export_scheduler__Z15exception_entryP15TokenObjectTypejjj
-#endif
-	      ))
-	    ->functionStart;
-	auto schedExceptionEntry = build_pcc(imgHdr.scheduler());
-	schedExceptionEntry.address() += exceptionEntryOffset;
-	schedExceptionEntry =
-	  seal_entry(schedExceptionEntry, InterruptStatus::Disabled);
-	*build<void *>(imgHdr.switcher.code, imgHdr.switcher.scheduler_pcc()) =
-	  schedExceptionEntry;
 	*build<void *>(imgHdr.switcher.code, imgHdr.switcher.scheduler_cgp()) =
 	  schedulerCGP;
-	// The scheduler will inherit our stack once we're done with it
-	Capability<void> csp = ({
-		register void *cspRegister asm("csp");
-		asm("" : "=C"(cspRegister));
-		cspRegister;
-	});
-	// Reset the stack pointer to the top.
-	csp.address() = csp.base() + csp.length();
-	// csp is a local capability so must be written via a store-local cap.
-	*build<void *, Root::Type::RWStoreL>(imgHdr.switcher.code,
-	                                     imgHdr.switcher.scheduler_csp()) = csp;
-	Debug::log(
-	  "Scheduler exception entry configured:\nPCC: {}\nCGP: {}\nCSP: {}",
-	  schedExceptionEntry,
-	  schedulerCGP,
-	  csp);
 
-#ifdef SOFTWARE_REVOKER
-	// If we are using a software revoker then we need to provide it with some
-	// terrifyingly powerful capabilities.  These break some of the rules that
-	// we enforce for everything else (e.g. they may point to stacks
-	// but are reachable from a global).  The only code that
-	// accesses these in the revoker is very small and amenable to auditing
-	// (the only memory accesses are a load and a store back at the same
-	// location, with interrupts disabled, to trigger the load barrier).
+	/*
+	 * Find the scheduler's exception_entry function's export by index.  Extract
+	 * from it the functionStart offset and build the PCC ourselves, since this
+	 * is used within the implementation of the switcher and so, unlike other
+	 * compartment exported entry points, can't go via the switcher's usual
+	 * machinery.
+	 */
+	auto schedExceptionExport = build_indexed_export_entry<false>(
+	  imgHdr.scheduler(), SchedulerIndexedExports::ExceptionEntry);
+	auto schedExceptionEntry = build_pcc(imgHdr.scheduler());
+	schedExceptionEntry.address() += schedExceptionExport->functionStart;
+	schedExceptionEntry =
+	  seal_entry(schedExceptionEntry, InterruptStatus::Disabled);
+	ret.schedulerExceptionEntryPCC = schedExceptionEntry;
 
-	// The scary capabilities are stored at the beginning of the software
-	// revoker compartment. At the moment we only need one.
-	auto scaryCapabilities = build<Capability<void>,
-	                               Root::Type::RWStoreL,
-	                               Root::Permissions<Root::Type::RWStoreL>,
-	                               /* Precise: */ true>(
-	  imgHdr.privilegedCompartments.software_revoker().code.start(),
-	  sizeof(void *));
-	Debug::log("Writing scary capabilities for software revoker to {}",
-	           scaryCapabilities);
-	// Construct a capability to all RW globals, stacks and heap.
-	// We use an imprecise set-bounds operation here because we need to ensure
-	// that the region is completely scanned and scanning slightly more is
-	// not a problem unless the revoker is compromised.  The software revoker
-	// already has a terrifying set of rights, so this doesn't really make
-	// things worse and is another good reason to use a hardware revoker.
-	// Given that hardware revokers are lower power, faster, and more secure,
-	// there's little reason for the software revoker to be used for anything
-	// other than testing.
-	scaryCapabilities[0] = build<void,
-	                             Root::Type::RWStoreL,
-	                             Root::Permissions<Root::Type::RWStoreL>,
-	                             /* Precise: */ false>(
-	  LA_ABS(__revoker_scan_start),
-	  LA_ABS(__export_mem_heap_end) - LA_ABS(__revoker_scan_start));
-	scaryCapabilities[0].address() = scaryCapabilities[0].base();
-	Debug::log("Wrote scary cap[0]={} requested_start={}",
-	           scaryCapabilities[0],
-	           LA_ABS(__revoker_scan_start));
-#endif
+	ret.switcherSchedulerExceptionEntryPCC =
+	  build<void *>(imgHdr.switcher.code, imgHdr.switcher.scheduler_pcc());
+
+	ret.switcherSchedulerExceptionEntryCSP =
+	  build<void *, Root::Type::RWStoreL>(imgHdr.switcher.code,
+	                                      imgHdr.switcher.scheduler_csp());
+
+	Debug::log("Scheduler exception entry information:\n"
+	           "&Export: {}\nPCC: {}\nCGP: {}\n&PCC: {}\n&CSP: {}",
+	           schedExceptionExport,
+	           schedExceptionEntry,
+	           schedulerCGP,
+	           ret.switcherSchedulerExceptionEntryPCC,
+	           ret.switcherSchedulerExceptionEntryCSP);
+
+	if (auto revoker = imgHdr.privilegedCompartments.software_revoker();
+	    revoker.code.size() != 0)
+	{
+		/*
+		 * If we are using a software revoker then we need to provide it with
+		 * some terrifyingly powerful capabilities.  These break some of the
+		 * rules that we enforce for everything else (e.g. they may point to
+		 * stacks but are reachable from a global).  The only code that accesses
+		 * these in the revoker is very small and amenable to auditing (the only
+		 * memory accesses are a load and a store back at the same location,
+		 * with interrupts disabled, to trigger the load barrier).
+		 */
+
+		/*
+		 * The scary capabilities are stored at the beginning of the software
+		 * revoker compartment. At the moment we only need one.
+		 */
+		auto scaryCapabilities =
+		  build<Capability<void>,
+		        Root::Type::RWStoreL,
+		        Root::Permissions<Root::Type::RWStoreL>,
+		        /* Precise: */ true>(revoker.code.start(), sizeof(void *));
+
+		Debug::log("Writing scary capabilities for software revoker to {}",
+		           scaryCapabilities);
+
+		/*
+		 * Construct a capability to all RW globals, stacks and heap.  We use an
+		 * imprecise set-bounds operation here because we need to ensure that
+		 * the region is completely scanned and scanning slightly more is not a
+		 * problem unless the revoker is compromised.  The software revoker
+		 * already has a terrifying set of rights, so this doesn't really make
+		 * things worse and is another good reason to use a hardware revoker.
+		 * Given that hardware revokers are lower power, faster, and more
+		 * secure, there's little reason for the software revoker to be used for
+		 * anything other than testing.
+		 */
+		scaryCapabilities[0] =
+		  build<void,
+		        Root::Type::RWStoreL,
+		        Root::Permissions<Root::Type::RWStoreL>,
+		        /* Precise: */ false>(imgHdr.revokerSweepRange);
+		scaryCapabilities[0].address() = scaryCapabilities[0].base();
+
+		Debug::log("Wrote scary cap[0]={} requested_start={}",
+		           scaryCapabilities[0],
+		           LA_ABS(__revoker_scan_start));
+	}
 
 	// Set up the exception entry point
-	auto exceptionEntry =
+	ret.switcherExceptionEntryPCC =
 	  build<void, Root::Type::Execute, SwitcherPccPermissions>(
 	    imgHdr.switcher.code, imgHdr.switcher.exception_entry());
-	asm volatile("cspecialw mtcc, %0" ::"C"(exceptionEntry.get()));
-	Debug::log("Set exception entry point to {}", exceptionEntry);
+	Debug::log("Switcher exception entry vector: {}",
+	           ret.switcherExceptionEntryPCC);
 
-	// Set the scheduler entry point to the scheduler_entry export.
-	// TODO: We should probably have a separate scheduler linker script that
-	// exposes this.  If the scheduler is no longer creating threads, we can
-	// probably just set up the trusted stack pointer to be the idle thread and
-	// invoke the exception entry point.
-	auto exportEntry = build<ExportEntry>(
-	  imgHdr.scheduler().exportTable,
-	  LA_ABS(__export_scheduler__Z15scheduler_entryPK16ThreadLoaderInfo));
-	exportEntry.without_permissions(Permission::Store);
+	/*
+	 * Set the scheduler entry point to the scheduler_entry export.
+	 *
+	 * The scheduler compartment guarantees this be the 1st export entry (the
+	 * 0th being the exception entry vector, above).
+	 *
+	 * TODO: We should probably have a separate scheduler linker script that
+	 * exposes this.  If the scheduler is no longer creating threads, we can
+	 * probably just set up the trusted stack pointer to be the idle thread and
+	 * invoke the exception entry point.
+	 */
+
+	auto schedExportEntry = build_indexed_export_entry<true>(
+	  imgHdr.scheduler(), SchedulerIndexedExports::SchedulerEntry);
 	Debug::Invariant(
-	  exportEntry->argument_register_count() == 1,
+	  schedExportEntry->argument_register_count() == 1,
 	  "Export entry for loader must take one argument, takes: {}",
-	  exportEntry->argument_register_count());
-	ret.schedulerExportEntry = exportEntry.seal(exportSealingKey);
+	  schedExportEntry->argument_register_count());
+	ret.schedulerExportEntry =
+	  schedExportEntry.seal(exportSealingKey).template cast<const void>().get();
 
 	ret.switcherPCC = switcherPCC;
 
-	Debug::log("Will return to scheduler entry point: {}", exportEntry);
+	Debug::log("Scheduler initialization entry vector: {}",
+	           ret.schedulerExportEntry);
 }
